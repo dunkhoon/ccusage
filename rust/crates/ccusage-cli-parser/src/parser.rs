@@ -16,7 +16,10 @@ mod values;
 
 use agents::{parse_agent_command, parse_codex_statusline};
 use errors::{invocation_error, last_option_error, report_flag_alias_error};
-use shared::{SharedFlag, parse_claude_report_arg, parse_shared_arg, read_shared_flag};
+use shared::{
+    SharedFlag, parse_claude_report_arg, parse_session_report_arg, parse_shared_arg,
+    read_shared_flag, validate_session_report,
+};
 use values::{
     parse_cost_source, parse_report_sections, parse_visual_burn_rate, parse_week_day,
     replace_configured_window_with_last, resolve_timezone, validate_date_window,
@@ -480,7 +483,11 @@ fn parse_top_level_session_command(
     _config: &dyn CliConfig,
     initial_options: RootOptions,
 ) -> Result<Command, String> {
-    let mut args = SessionArgs { shared, id: None };
+    let mut args = SessionArgs {
+        shared,
+        id: None,
+        report: None,
+    };
     let mut project = None;
     let mut sections = initial_options.sections;
     let mut by_agent = initial_options.by_agent;
@@ -488,7 +495,9 @@ fn parse_top_level_session_command(
         if parse_unified_report_arg(parser, &mut sections, &mut by_agent)?.is_some() {
             continue;
         }
-        if parse_claude_report_arg(parser, &mut args.shared, &mut project)? {
+        if parse_claude_report_arg(parser, &mut args.shared, &mut project)?
+            || parse_session_report_arg(parser, &mut args.report)?
+        {
             continue;
         }
         match parser.next_flag()?.as_str() {
@@ -496,6 +505,7 @@ fn parse_top_level_session_command(
             flag => return Err(format!("Unknown session option '{flag}'")),
         }
     }
+    validate_session_report(&args)?;
 
     if args.id.is_some() {
         if sections.is_some() || by_agent {

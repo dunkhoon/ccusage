@@ -12,6 +12,7 @@
 		"all_agent_session_options": [
 			"all_agent_options",
 			"session_options",
+			"claude_session_report_options",
 			"claude_project_options",
 			"unified_order_options"
 		],
@@ -44,6 +45,7 @@
 			"shared_claude_options",
 			"claude_project_options",
 			"session_options",
+			"claude_session_report_options",
 			"session_order_options"
 		],
 		"claude_weekly_options": [
