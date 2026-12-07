@@ -25,6 +25,7 @@ use crate::{
 
 mod json;
 mod session_report;
+mod session_report_html;
 
 use json::{group_project_output, session_summary_json, summary_json};
 use session_report::{SessionReport, print_session_report};

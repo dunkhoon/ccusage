@@ -192,7 +192,7 @@ fn apportion_permille(weights: &[f64], total: f64) -> Vec<u32> {
     shares
 }
 
-fn format_permille(permille: u32) -> String {
+pub(super) fn format_permille(permille: u32) -> String {
     format!("{}.{}%", permille / 10, permille % 10)
 }
 
@@ -204,7 +204,7 @@ fn model_label(model: &str, compact: bool) -> String {
     }
 }
 
-fn format_ratio(ratio: Option<f64>) -> String {
+pub(super) fn format_ratio(ratio: Option<f64>) -> String {
     ratio.map_or_else(|| "-".to_string(), |ratio| format!("{:.1}%", ratio * 100.0))
 }
 
