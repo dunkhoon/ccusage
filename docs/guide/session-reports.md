@@ -118,6 +118,21 @@ The report has three parts:
 
 `--no-cost` hides the cost and share columns and the table of most expensive requests, because that ranking is by cost. Terminals narrower than 120 columns, and `--compact`, get a layout with short model names and a single token column. `--breakdown` is accepted and has no further effect, because the report already lists every model. `--report` needs `--id` and cannot be combined with `--json` or `--jq`; use the JSON output for scripting. An unknown ID prints `No session found with ID` and exits with code 0, as it does without `--report`.
 
+### HTML Report
+
+Add `--html <path>` to write the same report to a self-contained HTML file. The report is still printed to the terminal, and `Wrote HTML report to <path>` goes to stderr:
+
+```bash
+ccusage claude session --id session-abc123-def456 --html session-report.html
+ccusage session --id session-abc123-def456 --report --html session-report.html
+```
+
+`--html` implies `--report`, so the two commands above are equivalent.
+
+The file has a model table with a bar for each cost share, the cache read ratio, and the top 5 requests. It uses inline CSS only. It has no scripts and makes no network requests, so you can open it from disk or send it as a single file. Model names, the session ID, and the path are escaped, so a model named `<script>x</script>` shows as plain text.
+
+`--no-cost` removes every cost and share figure from the file as well. ccusage replaces an existing file at `<path>` without asking, and does not create missing folders. If the write fails, for example because the folder does not exist, ccusage prints the report, then exits with code 1 and an error that names the path. An unknown session ID writes no file.
+
 ## Example Output
 
 `ccusage session` lists the most expensive session first. This excerpt from the fixture report keeps that first row and the Total row; the other sessions are omitted:
