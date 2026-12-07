@@ -3,8 +3,7 @@ use std::{fmt::Write as _, path::Path};
 use ccusage_core::{Result, cli_error, format_currency, format_number};
 
 use super::session_report::{
-    ModelRow, RequestRow, SessionReport, TokenBreakdown, format_permille,
-    format_ratio,
+    ModelRow, RequestRow, SessionReport, TokenBreakdown, format_permille, format_ratio,
 };
 
 const PALETTE_SIZE: usize = 6;
