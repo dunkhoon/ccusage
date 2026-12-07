@@ -256,6 +256,279 @@ fn session_id_table_honors_breakdown() {
     insta::assert_snapshot!(String::from_utf8(output.stdout).unwrap());
 }
 
+const SONNET: &str = "claude-sonnet-4-20250514";
+const OPUS: &str = "claude-opus-4-20250514";
+
+fn report_line(
+    minute: u32,
+    model: &str,
+    cost: f64,
+    [input, output, cache_creation, cache_read]: [u64; 4],
+) -> String {
+    format!(
+        r#"{{"timestamp":"2026-09-15T12:{minute:02}:00.000Z","sessionId":"session-a","requestId":"request-{minute}","costUSD":{cost},"message":{{"id":"message-{minute}","model":"{model}","usage":{{"input_tokens":{input},"output_tokens":{output},"cache_creation_input_tokens":{cache_creation},"cache_read_input_tokens":{cache_read}}}}}}}"#
+    )
+}
+
+fn write_seven_request_session(fixture: &Fixture) {
+    let lines = [
+        report_line(0, SONNET, 0.25, [10, 2, 0, 0]),
+        report_line(1, OPUS, 1.5, [30, 4, 200, 100]),
+        report_line(2, SONNET, 0.75, [40, 8, 100, 400]),
+        report_line(3, OPUS, 2.0, [50, 9, 0, 900]),
+        report_line(4, SONNET, 0.1, [5, 1, 0, 50]),
+        report_line(5, OPUS, 3.25, [60, 12, 300, 1200]),
+        report_line(6, SONNET, 0.6, [20, 3, 0, 200]),
+    ];
+    fixture.write_file("projects/project-a/session-a/chat.jsonl", lines.join("\n"));
+    fixture.write_file(
+        "projects/project-b/session-b/chat.jsonl",
+        usage_line(
+            "2026-09-15T13:00:00Z",
+            "session-b",
+            "message-z",
+            "request-z",
+            9.0,
+        ),
+    );
+}
+
+fn session_report(fixture: &Fixture, entry_point: &[&str], extra: &[&str]) -> String {
+    let mut args = entry_point.to_vec();
+    args.extend(["--id", "session-a", "--report"]);
+    args.extend(["--mode", "display", "--offline", "--timezone", "UTC"]);
+    args.extend(extra);
+    let mut command = claude_command(fixture);
+    command.env("COLUMNS", "200");
+    run_command(command, &args, None)
+}
+
+fn report_request_times(report: &str) -> Vec<&str> {
+    report
+        .lines()
+        .filter_map(|line| line.split('\u{2502}').nth(2))
+        .map(str::trim)
+        .filter(|cell| cell.starts_with("2026-09-15 "))
+        .collect()
+}
+
+#[test]
+fn session_report_table_matches_snapshot() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+
+    let report = session_report(&fixture, &["claude", "session"], &[]);
+
+    assert!(
+        report.contains("Claude Code Session Report - session-a"),
+        "{report}"
+    );
+    assert!(
+        report.contains("79.9%") && report.contains("20.1%"),
+        "{report}"
+    );
+    assert!(report.contains("100.0%"), "{report}");
+    assert_eq!(report_request_times(&report).len(), 5, "{report}");
+    for cut in ["$0.25", "$0.10"] {
+        assert!(
+            !report.contains(cut),
+            "{cut} is outside the top five: {report}"
+        );
+    }
+    insta::assert_snapshot!(report);
+}
+
+#[test]
+fn session_report_top_level_and_claude_forms_match() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+
+    let claude = session_report(&fixture, &["claude", "session"], &[]);
+    let top_level = session_report(&fixture, &["session"], &[]);
+
+    assert_eq!(claude, top_level);
+}
+
+#[test]
+fn session_report_orders_requests_by_cost_with_ties_going_to_the_earlier_request() {
+    let fixture = Fixture::new();
+    let lines = [
+        report_line(0, SONNET, 1.0, [10, 1, 0, 0]),
+        report_line(1, OPUS, 2.0, [10, 1, 0, 0]),
+        report_line(2, SONNET, 1.0, [10, 1, 0, 0]),
+        report_line(3, SONNET, 0.5, [10, 1, 0, 0]),
+        report_line(4, SONNET, 0.4, [10, 1, 0, 0]),
+        report_line(5, SONNET, 0.3, [10, 1, 0, 0]),
+        report_line(6, SONNET, 1.0, [10, 1, 0, 0]),
+    ];
+    fixture.write_file("projects/project-a/session-a/chat.jsonl", lines.join("\n"));
+
+    let report = session_report(&fixture, &["claude", "session"], &[]);
+
+    assert_eq!(
+        report_request_times(&report),
+        [
+            "2026-09-15 12:01:00",
+            "2026-09-15 12:00:00",
+            "2026-09-15 12:02:00",
+            "2026-09-15 12:06:00",
+            "2026-09-15 12:03:00",
+        ],
+        "{report}"
+    );
+}
+
+#[test]
+fn session_report_no_cost_hides_the_request_table() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+
+    let report = session_report(&fixture, &["claude", "session"], &["--no-cost"]);
+
+    assert!(!report.contains('$'), "{report}");
+    assert!(!report.contains("Most expensive requests"), "{report}");
+    assert!(!report.contains("Rank"), "{report}");
+    assert!(report.contains("Cache read ratio"), "{report}");
+    assert!(report_request_times(&report).is_empty(), "{report}");
+}
+
+#[test]
+fn session_report_cache_read_ratio_matches_formula() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+
+    let report = session_report(&fixture, &["claude", "session"], &[]);
+
+    let ratio = |input: f64, creation: f64, read: f64| {
+        format!("{:.1}%", read / (input + creation + read) * 100.0)
+    };
+    let row_with = |label: &str| {
+        report
+            .lines()
+            .find(|line| line.contains(label))
+            .unwrap_or_else(|| panic!("no {label} row in {report}"))
+    };
+    assert!(
+        row_with(OPUS).contains(&ratio(140.0, 500.0, 2200.0)),
+        "{report}"
+    );
+    assert!(
+        row_with(SONNET).contains(&ratio(75.0, 100.0, 650.0)),
+        "{report}"
+    );
+    assert!(
+        row_with("Total").contains(&ratio(215.0, 600.0, 2850.0)),
+        "{report}"
+    );
+    assert!(
+        report.contains("Cache read ratio: 77.8% overall"),
+        "{report}"
+    );
+}
+
+#[test]
+fn session_report_formats_request_times_in_the_requested_timezone() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+
+    let mut command = claude_command(&fixture);
+    command.env("COLUMNS", "200");
+    let report = run_command(
+        command,
+        &[
+            "session",
+            "--id",
+            "session-a",
+            "--report",
+            "--mode",
+            "display",
+            "--offline",
+            "--timezone",
+            "Asia/Tokyo",
+        ],
+        None,
+    );
+
+    assert!(report.contains("2026-09-15 21:05:00"), "{report}");
+}
+
+#[test]
+fn session_report_fits_an_eighty_column_terminal() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+
+    let mut command = claude_command(&fixture);
+    command.env("COLUMNS", "80");
+    let report = run_command(
+        command,
+        &[
+            "session",
+            "--id",
+            "session-a",
+            "--report",
+            "--mode",
+            "display",
+            "--offline",
+            "--timezone",
+            "UTC",
+        ],
+        None,
+    );
+
+    let widest = report.lines().map(|line| line.chars().count()).max();
+    assert!(widest <= Some(80), "{report}");
+    assert!(report.contains("opus-4"), "{report}");
+    assert!(report.contains("100.0%"), "{report}");
+}
+
+#[test]
+fn session_report_for_an_unknown_id_reports_a_missing_session() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+
+    let output = claude_command(&fixture)
+        .args(["session", "--id", "missing", "--report", "--offline"])
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("No session found with ID: missing"));
+}
+
+#[test]
+fn session_report_options_that_cannot_be_honored_fail_without_output() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+
+    for (args, code, message) in [
+        (
+            &["session", "--id", "session-a", "--report", "--json"][..],
+            2,
+            "The --report and --html options cannot be used with --json or --jq.",
+        ),
+        (
+            &["claude", "session", "--report"],
+            2,
+            "The --report and --html options require --id.",
+        ),
+        (
+            &["session", "--id", "session-a", "--html", "report.html"],
+            1,
+            "HTML output is not available yet",
+        ),
+    ] {
+        let output = claude_command(&fixture).args(args).output().unwrap();
+
+        assert_eq!(output.status.code(), Some(code), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(message),
+            "{args:?}"
+        );
+    }
+}
+
 fn run_bounded_daily(fixture: &Fixture, extra_args: &[&str]) -> std::process::Output {
     let output = claude_command(fixture)
         .args([

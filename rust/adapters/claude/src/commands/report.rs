@@ -4,10 +4,12 @@ use ccusage_core::{
     DEFAULT_RECENT_DAYS, MILLIS_PER_DAY, ReportWindow, Result, SessionAccumulator, TimestampMs,
     UsageSummary,
     cli::{
-        AgentReportKind, BlocksArgs, ClaudeReport, DailyArgs, SessionArgs, SharedArgs, SortOrder,
+        AgentReportKind, BlocksArgs, ClaudeReport, DailyArgs, SessionArgs, SessionReportOptions,
+        SharedArgs, SortOrder,
     },
+    cli_error,
     fast::FxHashMap,
-    print_json_or_jq, print_usage_table, sort_report_rows,
+    print_json_or_jq, print_usage_table, resolve_tz, sort_report_rows,
     summary::{Bucket, summarize_bucket, summarize_by_day},
     summary_period, totals_json, wants_json,
 };
@@ -22,8 +24,10 @@ use crate::{
 };
 
 mod json;
+mod session_report;
 
 use json::{group_project_output, session_summary_json, summary_json};
+use session_report::{SessionReport, print_session_report};
 
 pub fn run_report(report: ClaudeReport, project: Option<&str>) -> Result<()> {
     match report {
@@ -127,7 +131,7 @@ fn run_bucket(shared: SharedArgs, bucket: Bucket, project: Option<&str>) -> Resu
 fn run_session(args: SessionArgs, project: Option<&str>) -> Result<()> {
     let shared = args.shared.clone();
     if let Some(id) = args.id {
-        return run_session_id(&id, &shared);
+        return run_session_id(&id, &shared, args.report.as_ref());
     }
 
     let mut rows = load_session_rows(&shared, project)?;
@@ -189,7 +193,14 @@ fn load_session_rows(shared: &SharedArgs, project: Option<&str>) -> Result<Vec<U
     Ok(rows)
 }
 
-fn run_session_id(id: &str, shared: &SharedArgs) -> Result<()> {
+fn run_session_id(
+    id: &str,
+    shared: &SharedArgs,
+    report: Option<&SessionReportOptions>,
+) -> Result<()> {
+    if report.is_some_and(|options| options.html.is_some()) {
+        return Err(cli_error("HTML output is not available yet"));
+    }
     let entries = load_entries_since(shared, None)?;
     let mut session_entries = entries
         .into_iter()
@@ -242,6 +253,16 @@ fn run_session_id(id: &str, shared: &SharedArgs) -> Result<()> {
         });
         print_json_or_jq(output, shared.jq.as_deref(), shared.no_cost)?;
         return Ok(());
+    }
+
+    if report.is_some() {
+        let timezone = resolve_tz(shared.timezone.as_ref());
+        let entries = session_entries
+            .iter()
+            .map(|entry| &entry.entry)
+            .collect::<Vec<_>>();
+        let report = SessionReport::build(id, &summary, &entries, !shared.no_cost, &timezone);
+        return print_session_report(&report, &summary, shared);
     }
 
     print_usage_table(

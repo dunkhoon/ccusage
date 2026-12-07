@@ -17,6 +17,7 @@ pub use types::{
     AgentCommand, AgentCommandArgs, AgentOptions, AgentReportKind, BlocksArgs, ClaudeReport,
     CliConfig, CodexSpeed, CodexStatuslineArgs, ColorChoice, Command, CostMode, CostSource,
     DATE_BOUND_FORMATS, DailyArgs, NamedPiStore, NoConfig, PeriodUnit, PricingOverride,
-    ReportClock, ReportTimezone, SessionArgs, SharedArgs, SortOrder, SourceArgs, StatuslineArgs,
-    TelemetryAction, VisualBurnRate, WeekDay, WeeklyArgs, session_cost_ordering,
+    ReportClock, ReportTimezone, SessionArgs, SessionReportOptions, SharedArgs, SortOrder,
+    SourceArgs, StatuslineArgs, TelemetryAction, VisualBurnRate, WeekDay, WeeklyArgs,
+    session_cost_ordering,
 };

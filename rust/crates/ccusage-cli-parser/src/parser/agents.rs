@@ -6,7 +6,10 @@ use ccusage_cli::{
 
 use super::{
     RootOptions, agent_command_args, command_option, parse_extra_command,
-    shared::{parse_claude_report_arg, parse_shared_arg, parse_shared_arg_for_command},
+    shared::{
+        parse_claude_report_arg, parse_session_report_arg, parse_shared_arg,
+        parse_shared_arg_for_command, validate_session_report,
+    },
     values::{parse_codex_speed, parse_week_day},
 };
 use crate::arg_parser::ArgParser;
@@ -132,10 +135,16 @@ fn parse_claude_session_command(
     parser: &mut ArgParser,
     shared: SharedArgs,
 ) -> Result<Command, String> {
-    let mut args = SessionArgs { shared, id: None };
+    let mut args = SessionArgs {
+        shared,
+        id: None,
+        report: None,
+    };
     let mut project = None;
     while parser.peek().is_some() {
-        if parse_claude_report_arg(parser, &mut args.shared, &mut project)? {
+        if parse_claude_report_arg(parser, &mut args.shared, &mut project)?
+            || parse_session_report_arg(parser, &mut args.report)?
+        {
             continue;
         }
         match parser.next_flag()?.as_str() {
@@ -143,6 +152,7 @@ fn parse_claude_session_command(
             flag => return Err(format!("Unknown session option '{flag}'")),
         }
     }
+    validate_session_report(&args)?;
     Ok(Command::Claude {
         report: ClaudeReport::Session(args),
         project,

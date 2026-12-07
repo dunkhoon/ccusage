@@ -327,6 +327,17 @@
 			"description": "Path or comma-separated paths to OpenClaw data directories (default: ~/.openclaw, ~/.clawdbot, ~/.moltbot, ~/.moldbot)"
 		}
 	],
+	"claude_session_report_options": [
+		{
+			"flags": "--report",
+			"description": "Print a per-model analysis of the session with --id (cost share, cache-read ratio, top requests)",
+			"default": "false"
+		},
+		{
+			"flags": "--html <path>",
+			"description": "Write the session report to an HTML file (not available yet)"
+		}
+	],
 	"session_options": [
 		{
 			"flags": "-i, --id <id>",

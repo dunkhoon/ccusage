@@ -45,6 +45,20 @@ fn contextual_codex_session_help_lists_id_option() {
 }
 
 #[test]
+fn session_report_options_are_listed_for_claude_and_root_session_only() {
+    for args in [&["claude", "session"][..], &["session"]] {
+        let help = help_text_for_args(&args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>());
+        assert!(help.contains("--report"), "{args:?}");
+        assert!(help.contains("--html <path>"), "{args:?}");
+    }
+    for agent in ["codex", "opencode", "amp"] {
+        let help = help_text_for_args(&[agent.to_string(), "session".to_string()]);
+        assert!(!help.contains("--report"), "{agent}");
+        assert!(!help.contains("--html"), "{agent}");
+    }
+}
+
+#[test]
 fn contextual_agent_help_lists_agent_subcommands() {
     let help = help_text_for_args(&["claude".to_string()]);
 

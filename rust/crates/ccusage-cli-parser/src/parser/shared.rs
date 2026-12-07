@@ -1,6 +1,9 @@
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, path::PathBuf};
 
-use ccusage_cli::{ColorChoice, CostMode, DateBound, SharedArgs, SortOrder, is_shared_flag};
+use ccusage_cli::{
+    ColorChoice, CostMode, DateBound, SessionArgs, SessionReportOptions, SharedArgs, SortOrder,
+    is_shared_flag,
+};
 
 use super::values::{parse_cost_mode, parse_date_bound, parse_last_periods, parse_sort_order};
 use crate::arg_parser::ArgParser;
@@ -30,6 +33,41 @@ pub(super) fn parse_claude_report_arg(
         return Ok(true);
     }
     parse_shared_arg_for_command(parser, shared)
+}
+
+pub(super) fn parse_session_report_arg(
+    parser: &mut ArgParser,
+    report: &mut Option<SessionReportOptions>,
+) -> Result<bool, String> {
+    match parser.peek_name() {
+        Some("--report") => {
+            parser.next_flag()?;
+            report.get_or_insert_default();
+            Ok(true)
+        }
+        Some("--html") => {
+            parser.next_flag()?;
+            let path = parser.value_for("--html")?;
+            report.get_or_insert_default().html = Some(PathBuf::from(path));
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+pub(super) fn validate_session_report(args: &SessionArgs) -> Result<(), String> {
+    if args.report.is_none() {
+        return Ok(());
+    }
+    if args.id.is_none() {
+        return Err("The --report and --html options require --id.".to_string());
+    }
+    if args.shared.json || args.shared.jq.is_some() {
+        return Err(
+            "The --report and --html options cannot be used with --json or --jq.".to_string(),
+        );
+    }
+    Ok(())
 }
 
 pub(super) enum SharedFlag {

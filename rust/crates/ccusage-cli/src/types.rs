@@ -4,6 +4,7 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap},
     num::NonZeroU32,
+    path::PathBuf,
 };
 
 use jiff::tz::TimeZone;
@@ -234,6 +235,13 @@ pub struct WeeklyArgs {
 pub struct SessionArgs {
     pub shared: SharedArgs,
     pub id: Option<String>,
+    pub report: Option<SessionReportOptions>,
+}
+
+/// The user asked for the per-model session report. `--html` alone also yields this value.
+#[derive(Clone, Debug, Default)]
+pub struct SessionReportOptions {
+    pub html: Option<PathBuf>,
 }
 
 #[derive(Clone)]

@@ -56,6 +56,17 @@ expression: cases
   {
     "args": [
       "ccusage",
+      "session",
+      "--id",
+      "abc",
+      "--report",
+      "--json"
+    ],
+    "error": "The --report and --html options cannot be used with --json or --jq."
+  },
+  {
+    "args": [
+      "ccusage",
       "codex",
       "yearly"
     ],

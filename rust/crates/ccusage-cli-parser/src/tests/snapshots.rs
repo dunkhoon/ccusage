@@ -60,6 +60,7 @@ fn command_snapshot(command: Command) -> Value {
             "type": "session",
             "shared": shared_snapshot(&args.shared),
             "id": args.id,
+            "report": args.report.as_ref().map(|report| json!({ "html": report.html })),
         }),
         Command::Claude {
             report: ClaudeReport::Blocks(args),
@@ -208,6 +209,18 @@ fn snapshots_representative_cli_parse_shapes() {
             ])),
         }),
         json!({
+            "case": "claude session report with html",
+            "cli": cli_snapshot(parse(&[
+                "ccusage",
+                "claude",
+                "session",
+                "--id",
+                "abc",
+                "--report",
+                "--html=report.html",
+            ])),
+        }),
+        json!({
             "case": "grok daily",
             "cli": cli_snapshot(parse(&["ccusage", "grok", "daily", "--json"])),
         }),
@@ -295,6 +308,10 @@ fn snapshots_cli_parse_error_guidance() {
                 "--visual-burn-rate",
                 "loud",
             ]),
+        }),
+        json!({
+            "args": ["ccusage", "session", "--id", "abc", "--report", "--json"],
+            "error": parse_error(&["ccusage", "session", "--id", "abc", "--report", "--json"]),
         }),
         json!({
             "args": ["ccusage", "codex", "yearly"],

@@ -65,6 +65,59 @@ You can find Claude session IDs by running `ccusage claude session` and looking 
 
 For Codex, use the `sessionId` from `ccusage codex session --json`. The lookup accepts that full ID, its JSONL filename with or without the `.jsonl` or `.jsonl.zst` extension, the trailing UUID, or a `codex://threads/<uuid>` URI. A shortened UUID is not accepted, and a UUID that matches more than one session is reported as ambiguous.
 
+### Session Report
+
+Add `--report` to a Claude session lookup to analyze where one session's usage and cost went. It works with `ccusage claude session --id` and with `ccusage session --id`, and both print the same report:
+
+```bash
+ccusage claude session --id session-abc123-def456 --report
+ccusage session --id session-abc123-def456 --report
+```
+
+```text
+╭────────────────────────────────────────────╮
+│                                            │
+│   Claude Code Session Report - session-a   │
+│                                            │
+╰────────────────────────────────────────────╯
+
+┌──────────────────────────┬───────────┬───────────┬───────────────┬─────────────┬───────────────┬─────────────┬───────────────────┐
+│ Model                    │     Input │    Output │  Cache Create │  Cache Read │  Cache Read % │  Cost (USD) │        Cost Share │
+├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
+│ claude-opus-4-20250514   │       140 │        25 │           500 │       2,200 │         77.5% │       $6.75 │  ████████░░ 79.9% │
+├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
+│ claude-sonnet-4-20250514 │        75 │        14 │           100 │         650 │         78.8% │       $1.70 │  ██░░░░░░░░ 20.1% │
+├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
+│ Total                    │       215 │        39 │           600 │       2,850 │         77.8% │       $8.45 │            100.0% │
+└──────────────────────────┴───────────┴───────────┴───────────────┴─────────────┴───────────────┴─────────────┴───────────────────┘
+
+Cache read ratio: 77.8% overall (read / (input + create + read))
+Session total: 3,704 tokens, $8.45, 7 requests
+
+Most expensive requests (top 5)
+┌──────────┬─────────────────────┬──────────────────────────┬───────────────┬─────────────┐
+│ Rank     │ Time                │ Model                    │  Total Tokens │  Cost (USD) │
+├──────────┼─────────────────────┼──────────────────────────┼───────────────┼─────────────┤
+│ 1        │ 2026-09-15 12:05:00 │ claude-opus-4-20250514   │         1,572 │       $3.25 │
+├──────────┼─────────────────────┼──────────────────────────┼───────────────┼─────────────┤
+│ 2        │ 2026-09-15 12:03:00 │ claude-opus-4-20250514   │           959 │       $2.00 │
+├──────────┼─────────────────────┼──────────────────────────┼───────────────┼─────────────┤
+│ 3        │ 2026-09-15 12:01:00 │ claude-opus-4-20250514   │           334 │       $1.50 │
+├──────────┼─────────────────────┼──────────────────────────┼───────────────┼─────────────┤
+│ 4        │ 2026-09-15 12:02:00 │ claude-sonnet-4-20250514 │           548 │       $0.75 │
+├──────────┼─────────────────────┼──────────────────────────┼───────────────┼─────────────┤
+│ 5        │ 2026-09-15 12:06:00 │ claude-sonnet-4-20250514 │           223 │       $0.60 │
+└──────────┴─────────────────────┴──────────────────────────┴───────────────┴─────────────┘
+```
+
+The report has three parts:
+
+- **Models**: tokens, cost, and cost share for each model, with the session total below. Shares are rounded to a tenth of a percent and always add up to `100.0%`.
+- **Cache read ratio**: `cache read / (input + cache create + cache read)`, per model in the table and for the whole session on its own line. It is `-` when a model has no input-side tokens.
+- **Top 5 requests**: the five requests with the highest cost. Requests with equal cost are listed earliest first. Times use the `--timezone` zone, or the system zone without it.
+
+`--no-cost` hides the cost and share columns and the table of most expensive requests, because that ranking is by cost. Terminals narrower than 120 columns, and `--compact`, get a layout with short model names and a single token column. `--breakdown` is accepted and has no further effect, because the report already lists every model. `--report` needs `--id` and cannot be combined with `--json` or `--jq`; use the JSON output for scripting. An unknown ID prints `No session found with ID` and exits with code 0, as it does without `--report`.
+
 ## Example Output
 
 `ccusage session` lists the most expensive session first. This excerpt from the fixture report keeps that first row and the Total row; the other sessions are omitted:

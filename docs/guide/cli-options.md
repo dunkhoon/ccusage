@@ -221,7 +221,12 @@ Options for session reports:
 # Look up one session by ID
 ccusage claude session --id abc123-session
 ccusage codex session --id 01a0bb8c-c7c0-7630-9d82-860b875930f0
+
+# Analyze one Claude Code session per model (needs --id, not valid with --json)
+ccusage claude session --id abc123-session --report
 ```
+
+`--report` prints the per-model cost share, cache read ratio, and top requests of one Claude Code session. See [Session Report](/guide/session-reports#session-report).
 
 ### Blocks Command
 
