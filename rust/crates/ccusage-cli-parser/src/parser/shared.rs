@@ -63,7 +63,9 @@ pub(super) fn validate_session_report(args: &SessionArgs) -> Result<(), String> 
         return Err("The --report and --html options require --id.".to_string());
     }
     if args.shared.json || args.shared.jq.is_some() {
-        return Err("The --report and --html options cannot be used with --json or --jq.".to_string());
+        return Err(
+            "The --report and --html options cannot be used with --json or --jq.".to_string(),
+        );
     }
     Ok(())
 }

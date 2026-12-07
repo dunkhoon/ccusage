@@ -257,7 +257,10 @@ fn session_args(args: &[&str]) -> SessionArgs {
 
 #[test]
 fn parses_session_report_for_both_entry_points() {
-    for prefix in [&["ccusage", "session"][..], &["ccusage", "claude", "session"]] {
+    for prefix in [
+        &["ccusage", "session"][..],
+        &["ccusage", "claude", "session"],
+    ] {
         let args = session_args(&[prefix, &["--id", "abc", "--report"]].concat());
         assert_eq!(args.id.as_deref(), Some("abc"), "{prefix:?}");
         assert!(args.report.is_some_and(|report| report.html.is_none()));
@@ -267,23 +270,40 @@ fn parses_session_report_for_both_entry_points() {
 #[test]
 fn parses_session_report_html_path_in_both_spellings() {
     for html in [&["--html=out.html"][..], &["--html", "out.html"]] {
-        for prefix in [&["ccusage", "session"][..], &["ccusage", "claude", "session"]] {
+        for prefix in [
+            &["ccusage", "session"][..],
+            &["ccusage", "claude", "session"],
+        ] {
             let args = session_args(&[prefix, &["--id", "abc"], html].concat());
             let report = args.report.expect("--html alone requests the report");
-            assert_eq!(report.html.as_deref(), Some(std::path::Path::new("out.html")));
+            assert_eq!(
+                report.html.as_deref(),
+                Some(std::path::Path::new("out.html"))
+            );
         }
     }
 }
 
 #[test]
 fn session_without_report_flags_has_no_report() {
-    assert!(session_args(&["ccusage", "session", "--id", "abc"]).report.is_none());
+    assert!(
+        session_args(&["ccusage", "session", "--id", "abc"])
+            .report
+            .is_none()
+    );
 }
 
 #[test]
 fn session_report_keeps_breakdown_and_timezone() {
     let args = session_args(&[
-        "ccusage", "session", "--id", "abc", "--report", "--breakdown", "--timezone", "UTC",
+        "ccusage",
+        "session",
+        "--id",
+        "abc",
+        "--report",
+        "--breakdown",
+        "--timezone",
+        "UTC",
     ]);
     assert!(args.report.is_some());
     assert!(args.shared.breakdown);
@@ -292,7 +312,10 @@ fn session_report_keeps_breakdown_and_timezone() {
 #[test]
 fn rejects_session_report_options_without_an_id() {
     for flags in [&["--report"][..], &["--html", "out.html"]] {
-        for prefix in [&["ccusage", "session"][..], &["ccusage", "claude", "session"]] {
+        for prefix in [
+            &["ccusage", "session"][..],
+            &["ccusage", "claude", "session"],
+        ] {
             assert_eq!(
                 parse_error(&[prefix, flags].concat()),
                 "The --report and --html options require --id.",
@@ -305,7 +328,10 @@ fn rejects_session_report_options_without_an_id() {
 #[test]
 fn rejects_session_report_options_with_json_output() {
     for json in [&["--json"][..], &["--jq", ".totalCost"]] {
-        for prefix in [&["ccusage", "session"][..], &["ccusage", "claude", "session"]] {
+        for prefix in [
+            &["ccusage", "session"][..],
+            &["ccusage", "claude", "session"],
+        ] {
             assert_eq!(
                 parse_error(&[prefix, &["--id", "abc", "--report"], json].concat()),
                 "The --report and --html options cannot be used with --json or --jq.",
@@ -319,7 +345,9 @@ fn rejects_session_report_options_with_json_output() {
 fn rejects_session_html_without_a_value() {
     for args in [
         &["ccusage", "session", "--id", "abc", "--html"][..],
-        &["ccusage", "claude", "session", "--id", "abc", "--html", "--json"],
+        &[
+            "ccusage", "claude", "session", "--id", "abc", "--html", "--json",
+        ],
         &["ccusage", "claude", "session", "--id", "abc", "--html="],
     ] {
         assert_eq!(parse_error(args), "Missing value for --html", "{args:?}");
