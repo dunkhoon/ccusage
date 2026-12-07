@@ -512,11 +512,6 @@ fn session_report_options_that_cannot_be_honored_fail_without_output() {
             2,
             "The --report and --html options require --id.",
         ),
-        (
-            &["session", "--id", "session-a", "--html", "report.html"],
-            1,
-            "HTML output is not available yet",
-        ),
     ] {
         let output = claude_command(&fixture).args(args).output().unwrap();
 
@@ -527,6 +522,156 @@ fn session_report_options_that_cannot_be_honored_fail_without_output() {
             "{args:?}"
         );
     }
+}
+
+fn run_html_report(
+    fixture: &Fixture,
+    html_path: &std::path::Path,
+    extra: &[&str],
+) -> std::process::Output {
+    let mut command = claude_command(fixture);
+    command.env("COLUMNS", "200");
+    command
+        .args(["session", "--id", "session-a"])
+        .args(["--mode", "display", "--offline", "--timezone", "UTC"])
+        .arg("--html")
+        .arg(html_path)
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
+fn html_report(fixture: &Fixture, extra: &[&str]) -> String {
+    let path = fixture.root().join("report.html");
+    let output = run_html_report(fixture, &path, extra);
+    assert!(output.status.success(), "{output:?}");
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn session_report_html_contains_models_and_shares() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+    let path = fixture.root().join("report.html");
+
+    let output = run_html_report(&fixture, &path, &[]);
+
+    assert!(output.status.success(), "{output:?}");
+    let terminal = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        terminal,
+        session_report(&fixture, &["session"], &[]),
+        "the terminal report is still printed"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!("Wrote HTML report to {}", path.display())),
+        "{stderr}"
+    );
+    let html = std::fs::read_to_string(&path).unwrap();
+    for needle in [OPUS, SONNET, "79.9%", "20.1%", "100.0%", "77.8%", "$8.45"] {
+        assert!(html.contains(needle), "{needle} is missing from {html}");
+    }
+    assert_eq!(html.matches("2026-09-15 12:").count(), 5, "{html}");
+    for cut in ["2026-09-15 12:00:00", "2026-09-15 12:04:00"] {
+        assert!(!html.contains(cut), "{cut} is outside the top five");
+    }
+}
+
+#[test]
+fn session_report_html_without_report_flag_matches_with_it() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+    let alone = html_report(&fixture, &[]);
+
+    let with_flag = html_report(&fixture, &["--report"]);
+
+    assert_eq!(alone, with_flag);
+}
+
+#[test]
+fn session_report_html_honors_no_cost() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+
+    let html = html_report(&fixture, &["--no-cost"]);
+
+    assert!(!html.contains('$'), "{html}");
+    assert!(!html.contains("Most expensive requests"), "{html}");
+    assert!(!html.contains("Cost share"), "{html}");
+}
+
+#[test]
+fn session_report_html_overwrites_an_existing_file() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+    let path = fixture.root().join("report.html");
+    std::fs::write(&path, "stale").unwrap();
+
+    let output = run_html_report(&fixture, &path, &[]);
+
+    assert!(output.status.success(), "{output:?}");
+    let html = std::fs::read_to_string(&path).unwrap();
+    assert!(!html.contains("stale"));
+    assert!(html.starts_with("<!DOCTYPE html>"));
+}
+
+#[test]
+fn session_report_html_escapes_model_names() {
+    let fixture = Fixture::new();
+    let lines = [
+        report_line(0, "<script>x</script>", 1.0, [10, 1, 0, 0]),
+        report_line(1, SONNET, 0.5, [10, 1, 0, 0]),
+    ];
+    fixture.write_file(
+        "projects/project-a/session-a/chat.jsonl",
+        lines.join(
+            "
+",
+        ),
+    );
+
+    let html = html_report(&fixture, &[]);
+
+    assert!(html.contains("&lt;script&gt;x&lt;/script&gt;"), "{html}");
+    assert!(!html.contains("<script"), "{html}");
+}
+
+#[test]
+fn session_report_html_unwritable_path_fails() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+    let path = fixture.root().join("missing-folder").join("report.html");
+
+    let output = run_html_report(&fixture, &path, &[]);
+
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let printed_path = format!("{:?}", path.display().to_string());
+    assert!(stderr.contains(printed_path.trim_matches('"')), "{stderr}");
+    assert!(!path.exists());
+    let terminal = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        terminal.contains("Claude Code Session Report - session-a"),
+        "the terminal report prints before the write fails: {terminal}"
+    );
+}
+
+#[test]
+fn session_report_html_for_an_unknown_id_writes_nothing() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+    let path = fixture.root().join("report.html");
+
+    let output = claude_command(&fixture)
+        .args(["session", "--id", "missing", "--offline", "--html"])
+        .arg(&path)
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert!(!path.exists());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("No session found with ID: missing"));
 }
 
 fn run_bounded_daily(fixture: &Fixture, extra_args: &[&str]) -> std::process::Output {

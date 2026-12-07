@@ -3,7 +3,7 @@ use std::{fmt::Write as _, path::Path};
 use ccusage_core::{Result, cli_error, format_currency, format_number};
 
 use super::session_report::{
-    ModelRow, RequestRanking, RequestRow, SessionReport, TokenBreakdown, format_permille,
+    ModelRow, RequestRow, SessionReport, TokenBreakdown, format_permille,
     format_ratio,
 };
 
@@ -154,37 +154,25 @@ fn models_section(report: &SessionReport, with_cost: bool) -> String {
     html
 }
 
-fn request_row(rank: usize, request: &RequestRow, with_cost: bool) -> String {
-    let mut html = format!(
-        "<tr><td>{rank}</td><td class=\"left\">{}</td><td class=\"left\"><span class=\"model\">{}</span></td><td>{}</td>",
+fn request_row(rank: usize, request: &RequestRow) -> String {
+    format!(
+        "<tr><td>{rank}</td><td class=\"left\">{}</td><td class=\"left\"><span class=\"model\">{}</span></td><td>{}</td><td>{}</td></tr>",
         escape_html(&request.timestamp),
         escape_html(&request.model),
         format_number(request.tokens.total),
-    );
-    if with_cost {
-        let _ = write!(html, "<td>{}</td>", format_currency(request.cost));
-    }
-    html.push_str("</tr>");
-    html
+        format_currency(request.cost),
+    )
 }
 
-fn requests_section(report: &SessionReport, with_cost: bool) -> String {
+fn requests_section(report: &SessionReport) -> String {
     if report.top_requests.is_empty() {
         return String::new();
     }
-    let title = match report.ranking {
-        RequestRanking::Cost => "Most expensive requests (top 5)",
-        RequestRanking::Tokens => "Largest requests by total tokens (top 5)",
-    };
-    let mut html = format!(
-        "<section><h2>{title}</h2><table><thead><tr><th>Rank</th><th class=\"left\">Time</th><th class=\"left\">Model</th><th>Total tokens</th>"
+    let mut html = String::from(
+        "<section><h2>Most expensive requests (top 5)</h2><table><thead><tr><th>Rank</th><th class=\"left\">Time</th><th class=\"left\">Model</th><th>Total tokens</th><th>Cost (USD)</th></tr></thead><tbody>",
     );
-    if with_cost {
-        html.push_str("<th>Cost (USD)</th>");
-    }
-    html.push_str("</tr></thead><tbody>");
     for (index, request) in report.top_requests.iter().enumerate() {
-        html.push_str(&request_row(index + 1, request, with_cost));
+        html.push_str(&request_row(index + 1, request));
     }
     html.push_str("</tbody></table></section>");
     html
@@ -217,7 +205,7 @@ pub(super) fn render_session_report_html(report: &SessionReport, with_cost: bool
 <h1>Claude Code Session Report</h1>\n<p class=\"id\">{session_id}</p>\n\
 <div class=\"cards\">{cards}</div>\n{}\n{}\n</main>\n</body>\n</html>\n",
         models_section(report, with_cost),
-        requests_section(report, with_cost),
+        requests_section(report),
     )
 }
 
@@ -271,7 +259,6 @@ mod tests {
                     cost_share_permille: 250,
                 },
             ],
-            ranking: RequestRanking::Cost,
             top_requests: vec![RequestRow {
                 timestamp: "2026-09-15 12:00:00".to_string(),
                 model: model.to_string(),
@@ -331,15 +318,15 @@ mod tests {
     }
 
     #[test]
-    fn without_cost_the_document_has_no_money_and_ranks_by_tokens() {
+    fn without_cost_the_document_has_no_money_and_no_request_table() {
         let mut free = report("claude-opus-4");
-        free.ranking = RequestRanking::Tokens;
+        free.top_requests.clear();
 
         let html = render_session_report_html(&free, false);
 
         assert!(!html.contains('$'));
         assert!(!html.contains("Cost"));
         assert!(!html.contains("class=\"bar\""));
-        assert!(html.contains("Largest requests by total tokens (top 5)"));
+        assert!(!html.contains("Most expensive requests"));
     }
 }

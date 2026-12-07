@@ -7,7 +7,6 @@ use ccusage_core::{
         AgentReportKind, BlocksArgs, ClaudeReport, DailyArgs, SessionArgs, SessionReportOptions,
         SharedArgs, SortOrder,
     },
-    cli_error,
     fast::FxHashMap,
     print_json_or_jq, print_usage_table, resolve_tz, sort_report_rows,
     summary::{Bucket, summarize_bucket, summarize_by_day},
@@ -29,6 +28,7 @@ mod session_report_html;
 
 use json::{group_project_output, session_summary_json, summary_json};
 use session_report::{SessionReport, print_session_report};
+use session_report_html::write_session_report_html;
 
 pub fn run_report(report: ClaudeReport, project: Option<&str>) -> Result<()> {
     match report {
@@ -199,9 +199,6 @@ fn run_session_id(
     shared: &SharedArgs,
     report: Option<&SessionReportOptions>,
 ) -> Result<()> {
-    if report.is_some_and(|options| options.html.is_some()) {
-        return Err(cli_error("HTML output is not available yet"));
-    }
     let entries = load_entries_since(shared, None)?;
     let mut session_entries = entries
         .into_iter()
@@ -256,14 +253,19 @@ fn run_session_id(
         return Ok(());
     }
 
-    if report.is_some() {
+    if let Some(options) = report {
         let timezone = resolve_tz(shared.timezone.as_ref());
         let entries = session_entries
             .iter()
             .map(|entry| &entry.entry)
             .collect::<Vec<_>>();
         let report = SessionReport::build(id, &summary, &entries, !shared.no_cost, &timezone);
-        return print_session_report(&report, &summary, shared);
+        print_session_report(&report, &summary, shared)?;
+        if let Some(path) = &options.html {
+            write_session_report_html(&report, !shared.no_cost, path)?;
+            ccusage_core::errln!("Wrote HTML report to {}", path.display());
+        }
+        return Ok(());
     }
 
     print_usage_table(
