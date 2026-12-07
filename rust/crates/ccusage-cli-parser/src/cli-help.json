@@ -335,7 +335,7 @@
 		},
 		{
 			"flags": "--html <path>",
-			"description": "Write the session report to an HTML file (not available yet)"
+			"description": "Also write the session report to a self-contained HTML file, replacing an existing file"
 		}
 	],
 	"session_options": [
