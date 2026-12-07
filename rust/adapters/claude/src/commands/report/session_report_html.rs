@@ -27,7 +27,7 @@ section{margin-bottom:16px;overflow-x:auto}\
 .split{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--track);margin:0 0 16px}\
 .split div{height:100%}\
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}\
-th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}\
+th,td{padding:8px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}\
 th{color:var(--muted);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}\
 th:first-child,td:first-child,.left{text-align:left}\
 tbody tr:last-child td,tfoot td{border-bottom:0}\
@@ -35,7 +35,7 @@ tfoot td{font-weight:600;border-top:2px solid var(--line)}\
 .model{display:inline-flex;align-items:center;gap:8px;font-family:ui-monospace,Menlo,Consolas,monospace}\
 .dot{width:10px;height:10px;border-radius:50%;flex:none}\
 .share{display:flex;align-items:center;gap:8px;justify-content:flex-end}\
-.bar{width:120px;height:10px;border-radius:5px;background:var(--track);overflow:hidden}\
+.bar{width:88px;height:10px;border-radius:5px;background:var(--track);overflow:hidden}\
 .bar div{height:100%}\
 .note{margin:12px 0 0;color:var(--muted);font-size:13px}\
 .c0{background:var(--c0)}.c1{background:var(--c1)}.c2{background:var(--c2)}.c3{background:var(--c3)}.c4{background:var(--c4)}.c5{background:var(--c5)}";

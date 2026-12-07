@@ -129,6 +129,8 @@ ccusage session --id session-abc123-def456 --report --html session-report.html
 
 `--html` implies `--report`, so the two commands above are equivalent.
 
+![HTML session report with a cost summary, a model table with cost share bars, and the five most expensive requests](/session-report-html.png)
+
 The file has a model table with a bar for each cost share, the cache read ratio, and the top 5 requests. It uses inline CSS only. It has no scripts and makes no network requests, so you can open it from disk or send it as a single file. Model names, the session ID, and the path are escaped, so a model named `<script>x</script>` shows as plain text.
 
 `--no-cost` removes every cost and share figure from the file as well. ccusage replaces an existing file at `<path>` without asking, and does not create missing folders. If the write fails, for example because the folder does not exist, ccusage prints the report, then exits with code 1 and an error that names the path. An unknown session ID writes no file.
