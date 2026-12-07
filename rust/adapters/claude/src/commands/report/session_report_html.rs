@@ -17,6 +17,7 @@ body{margin:0;padding:32px 16px;background:var(--bg);color:var(--text);font:15px
 main{max-width:1040px;margin:0 auto}\
 h1{margin:0;font-size:24px}\
 h2{margin:0 0 12px;font-size:16px}\
+.name{margin:4px 0 0;font-size:16px;font-weight:600;word-break:break-word}\
 .id{margin:4px 0 24px;color:var(--muted);font-family:ui-monospace,Menlo,Consolas,monospace;word-break:break-all}\
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}\
 .card,section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}\
@@ -179,6 +180,9 @@ fn requests_section(report: &SessionReport) -> String {
 
 pub(super) fn render_session_report_html(report: &SessionReport, with_cost: bool) -> String {
     let session_id = escape_html(&report.session_id);
+    let name = report.title.as_deref().map_or_else(String::new, |title| {
+        format!("<p class=\"name\">{}</p>\n", escape_html(title))
+    });
     let mut cards = String::new();
     if with_cost {
         cards.push_str(&card("Total cost", &format_currency(report.totals.cost)));
@@ -201,7 +205,7 @@ pub(super) fn render_session_report_html(report: &SessionReport, with_cost: bool
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
 <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\n\
 <title>Claude Code Session Report - {session_id}</title>\n<style>{STYLE}</style>\n</head>\n<body>\n<main>\n\
-<h1>Claude Code Session Report</h1>\n<p class=\"id\">{session_id}</p>\n\
+<h1>Claude Code Session Report</h1>\n{name}<p class=\"id\">{session_id}</p>\n\
 <div class=\"cards\">{cards}</div>\n{}\n{}\n</main>\n</body>\n</html>\n",
         models_section(report, with_cost),
         requests_section(report),
@@ -239,6 +243,7 @@ mod tests {
     fn report(model: &str) -> SessionReport {
         SessionReport {
             session_id: "session-a".to_string(),
+            title: None,
             totals: SessionTotals {
                 tokens: tokens(100, 20, 0, 100),
                 cost: 4.0,

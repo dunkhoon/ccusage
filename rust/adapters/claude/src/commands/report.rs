@@ -7,7 +7,7 @@ use ccusage_core::{
         AgentReportKind, BlocksArgs, ClaudeReport, DailyArgs, SessionArgs, SessionReportOptions,
         SharedArgs, SortOrder,
     },
-    fast::FxHashMap,
+    fast::{FxHashMap, FxHashSet},
     print_json_or_jq, print_usage_table, resolve_tz, sort_report_rows,
     summary::{Bucket, summarize_bucket, summarize_by_day},
     summary_period, totals_json, wants_json,
@@ -25,10 +25,12 @@ use crate::{
 mod json;
 mod session_report;
 mod session_report_html;
+mod session_title;
 
 use json::{group_project_output, session_summary_json, summary_json};
 use session_report::{SessionReport, print_session_report};
 use session_report_html::write_session_report_html;
+use session_title::read_session_title;
 
 pub fn run_report(report: ClaudeReport, project: Option<&str>) -> Result<()> {
     match report {
@@ -259,7 +261,21 @@ fn run_session_id(
             .iter()
             .map(|entry| &entry.entry)
             .collect::<Vec<_>>();
-        let report = SessionReport::build(id, &summary, &entries, !shared.no_cost, &timezone);
+        let session_ids = session_entries
+            .iter()
+            .flat_map(|entry| {
+                [
+                    entry.recorded_session_id.as_deref(),
+                    Some(&*entry.session_id),
+                ]
+            })
+            .flatten()
+            .collect::<FxHashSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let title = read_session_title(&session_ids);
+        let report =
+            SessionReport::build(id, title, &summary, &entries, !shared.no_cost, &timezone);
         print_session_report(&report, &summary, shared)?;
         if let Some(path) = &options.html {
             write_session_report_html(&report, !shared.no_cost, path)?;
