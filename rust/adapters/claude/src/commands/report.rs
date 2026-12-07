@@ -27,7 +27,7 @@ mod json;
 mod session_report;
 
 use json::{group_project_output, session_summary_json, summary_json};
-use session_report::{RequestRanking, SessionReport, print_session_report};
+use session_report::{SessionReport, print_session_report};
 
 pub fn run_report(report: ClaudeReport, project: Option<&str>) -> Result<()> {
     match report {
@@ -256,17 +256,12 @@ fn run_session_id(
     }
 
     if report.is_some() {
-        let ranking = if shared.no_cost {
-            RequestRanking::Tokens
-        } else {
-            RequestRanking::Cost
-        };
         let timezone = resolve_tz(shared.timezone.as_ref());
         let entries = session_entries
             .iter()
             .map(|entry| &entry.entry)
             .collect::<Vec<_>>();
-        let report = SessionReport::build(id, &summary, &entries, ranking, &timezone);
+        let report = SessionReport::build(id, &summary, &entries, !shared.no_cost, &timezone);
         return print_session_report(&report, &summary, shared);
     }
 

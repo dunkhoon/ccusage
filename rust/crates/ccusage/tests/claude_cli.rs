@@ -379,28 +379,17 @@ fn session_report_orders_requests_by_cost_with_ties_going_to_the_earlier_request
 }
 
 #[test]
-fn session_report_no_cost_ranks_by_tokens() {
+fn session_report_no_cost_hides_the_request_table() {
     let fixture = Fixture::new();
     write_seven_request_session(&fixture);
 
     let report = session_report(&fixture, &["claude", "session"], &["--no-cost"]);
 
     assert!(!report.contains('$'), "{report}");
-    assert!(
-        report.contains("Largest requests by total tokens"),
-        "{report}"
-    );
-    assert_eq!(
-        report_request_times(&report),
-        [
-            "2026-09-15 12:05:00",
-            "2026-09-15 12:03:00",
-            "2026-09-15 12:02:00",
-            "2026-09-15 12:01:00",
-            "2026-09-15 12:06:00",
-        ],
-        "{report}"
-    );
+    assert!(!report.contains("Most expensive requests"), "{report}");
+    assert!(!report.contains("Rank"), "{report}");
+    assert!(report.contains("Cache read ratio"), "{report}");
+    assert!(report_request_times(&report).is_empty(), "{report}");
 }
 
 #[test]

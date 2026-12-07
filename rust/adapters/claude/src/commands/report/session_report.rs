@@ -83,17 +83,10 @@ pub(super) struct SessionTotals {
     pub(super) requests: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RequestRanking {
-    Cost,
-    Tokens,
-}
-
 pub(super) struct SessionReport {
     pub(super) session_id: String,
     pub(super) totals: SessionTotals,
     pub(super) models: Vec<ModelRow>,
-    pub(super) ranking: RequestRanking,
     pub(super) top_requests: Vec<RequestRow>,
 }
 
@@ -102,7 +95,7 @@ impl SessionReport {
         session_id: &str,
         summary: &UsageSummary,
         entries: &[&LoadedEntry],
-        ranking: RequestRanking,
+        include_requests: bool,
         timezone: &TimeZone,
     ) -> Self {
         let costs = summary
@@ -123,15 +116,16 @@ impl SessionReport {
             })
             .collect();
 
-        let mut ranked = entries.to_vec();
+        let mut ranked = if include_requests {
+            entries.to_vec()
+        } else {
+            Vec::new()
+        };
         ranked.sort_by(|left, right| {
-            let by_ranking = match ranking {
-                RequestRanking::Cost => right.cost.total_cmp(&left.cost),
-                RequestRanking::Tokens => TokenBreakdown::of_entry(right)
-                    .total
-                    .cmp(&TokenBreakdown::of_entry(left).total),
-            };
-            by_ranking.then(left.timestamp.cmp(&right.timestamp))
+            right
+                .cost
+                .total_cmp(&left.cost)
+                .then(left.timestamp.cmp(&right.timestamp))
         });
         let top_requests = ranked
             .into_iter()
@@ -155,7 +149,6 @@ impl SessionReport {
                 requests: entries.len(),
             },
             models,
-            ranking,
             top_requests,
         }
     }
@@ -339,35 +332,25 @@ fn print_request_table(report: &SessionReport, shared: &SharedArgs, compact: boo
     if report.top_requests.is_empty() {
         return Ok(());
     }
-    let title = match report.ranking {
-        RequestRanking::Cost => "Most expensive requests",
-        RequestRanking::Tokens => "Largest requests by total tokens",
-    };
-    ccusage_core::outln!("\n{title} (top {TOP_REQUEST_LIMIT})")?;
-    let mut headers = vec!["Rank", "Time", "Model", "Total Tokens"];
-    let mut kinds = vec![
+    ccusage_core::outln!("\nMost expensive requests (top {TOP_REQUEST_LIMIT})")?;
+    let headers = vec!["Rank", "Time", "Model", "Total Tokens", "Cost (USD)"];
+    let kinds = vec![
         ColumnKind::Primary,
         ColumnKind::Text,
         ColumnKind::Models,
         ColumnKind::Numeric,
+        ColumnKind::Numeric,
     ];
-    if !shared.no_cost {
-        headers.push("Cost (USD)");
-        kinds.push(ColumnKind::Numeric);
-    }
     let mut table = SimpleTable::new(headers, kinds, terminal_style(shared))
         .with_terminal_width(terminal_width());
     for (index, request) in report.top_requests.iter().enumerate() {
-        let mut cells = vec![
+        table.push(vec![
             (index + 1).to_string(),
             request.timestamp.clone(),
             model_label(&request.model, compact),
             format_number(request.tokens.total),
-        ];
-        if !shared.no_cost {
-            cells.push(format_currency(request.cost));
-        }
-        table.push(cells);
+            format_currency(request.cost),
+        ]);
     }
     table.print()?;
     Ok(())

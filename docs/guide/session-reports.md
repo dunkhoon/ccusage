@@ -116,7 +116,7 @@ The report has three parts:
 - **Cache read ratio**: `cache read / (input + cache create + cache read)`, per model in the table and for the whole session on its own line. It is `-` when a model has no input-side tokens.
 - **Top 5 requests**: the five requests with the highest cost. Requests with equal cost are listed earliest first. Times use the `--timezone` zone, or the system zone without it.
 
-`--no-cost` hides the cost and share columns and ranks the requests by total tokens instead. Terminals narrower than 120 columns, and `--compact`, get a layout with short model names and a single token column. `--breakdown` is accepted and has no further effect, because the report already lists every model. `--report` needs `--id` and cannot be combined with `--json` or `--jq`; use the JSON output for scripting. An unknown ID prints `No session found with ID` and exits with code 0, as it does without `--report`.
+`--no-cost` hides the cost and share columns and the table of most expensive requests, because that ranking is by cost. Terminals narrower than 120 columns, and `--compact`, get a layout with short model names and a single token column. `--breakdown` is accepted and has no further effect, because the report already lists every model. `--report` needs `--id` and cannot be combined with `--json` or `--jq`; use the JSON output for scripting. An unknown ID prints `No session found with ID` and exits with code 0, as it does without `--report`.
 
 ## Example Output
 
