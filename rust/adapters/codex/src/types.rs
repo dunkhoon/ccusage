@@ -235,6 +235,14 @@ codex_record! { CodexSessionMetaPayload {
     source: Option<CodexSessionSource<'a>> = "source" => Source, LossyObject,
 } }
 
+codex_record! { CodexSessionFolder {
+    payload: Option<CodexSessionFolderPayload<'a>> = "payload" => Payload, LossyObject,
+} }
+
+codex_record! { CodexSessionFolderPayload {
+    cwd: Option<Cow<'a, str>> = "cwd" => Cwd, LossyString,
+} }
+
 #[derive(serde::Deserialize)]
 pub(super) struct CodexHistoryBase {}
 

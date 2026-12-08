@@ -14,7 +14,7 @@ use super::{
         CodexForkReplay, codex_timestamp_instant, visit_codex_session_file_with_compaction_history,
     },
     reader::{PROBE_BUFFER_SIZE, rollout_policy},
-    types::CodexSessionMeta,
+    types::{CodexSessionFolder, CodexSessionMeta},
 };
 
 pub(super) struct CodexReplayPlan {
@@ -397,6 +397,7 @@ pub(super) struct CodexSessionMetadata {
     lineage_parent_id: Option<String>,
     timestamp: Option<TimestampMs>,
     spawned: bool,
+    cwd: Option<String>,
 }
 
 impl CodexSessionMetadata {
@@ -406,6 +407,10 @@ impl CodexSessionMetadata {
 
     pub(super) fn session_id(&self) -> Option<&str> {
         self.session_id.as_deref()
+    }
+
+    pub(super) fn cwd(&self) -> Option<&str> {
+        self.cwd.as_deref()
     }
 
     pub(super) fn lineage_parent_id(&self) -> Option<&str> {
@@ -466,6 +471,13 @@ pub(super) fn session_metadata_from_line(path: &Path, line: &[u8]) -> CodexSessi
         parent_id,
         lineage_parent_id: lineage_parent_id.map(str::to_string),
         spawned: spawn_parent_id.is_some(),
+        cwd: payload
+            .is_some()
+            .then(|| {
+                let folder = text.parse::<CodexSessionFolder<'_>>().ok()?;
+                folder.payload?.cwd.map(String::from)
+            })
+            .flatten(),
     }
 }
 
@@ -498,6 +510,29 @@ mod tests {
             metadata.timestamp,
             Some(TimestampMs::from_millis(1_767_312_000_000))
         );
+    }
+
+    #[test]
+    fn metadata_keeps_the_fork_parent_when_the_folder_does_not_decode() {
+        for (cwd, folder) in [
+            (&br#""D:/Work/TR""#[..], Some("D:/Work/TR")),
+            (&br#""D:/Work/TR\ud800""#[..], None),
+            (&b"\"D:/Work/TR/\xff\""[..], None),
+            (&b"1e999"[..], None),
+        ] {
+            let line = [
+                &br#"{"type":"session_meta","payload":{"id":"fork","forked_from_id":"parent","cwd":"#[..],
+                cwd,
+                b"}}",
+            ]
+            .concat();
+            let metadata = session_metadata_from_line(Path::new("session.jsonl"), &line);
+            let shown = String::from_utf8_lossy(&line);
+            assert!(metadata.is_fork(), "{shown}");
+            assert_eq!(metadata.parent_id.as_deref(), Some("parent"), "{shown}");
+            assert_eq!(metadata.session_id.as_deref(), Some("fork"), "{shown}");
+            assert_eq!(metadata.cwd(), folder, "{shown}");
+        }
     }
 
     #[test]

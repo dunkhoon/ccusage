@@ -2947,3 +2947,458 @@ fn tier_breakdowns_list_a_recorded_tier_whose_request_reported_no_token_counts()
         }
     }
 }
+
+fn session_meta_in(folder: &Path, timestamp: &str, id: &str, parent: Option<&str>) -> String {
+    let mut line: serde_json::Value =
+        serde_json::from_str(&session_meta_line(timestamp, id, parent)).unwrap();
+    line["payload"]["cwd"] = folder.to_string_lossy().as_ref().into();
+    line.to_string()
+}
+
+fn with_header(rollout: &str, header: &[String]) -> String {
+    header
+        .iter()
+        .map(String::as_str)
+        .chain(rollout.lines().skip(1))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn shared_for(single_thread: bool) -> SharedArgs {
+    SharedArgs {
+        single_thread,
+        timezone: Some(ccusage_core::cli::ReportTimezone::UTC),
+        ..SharedArgs::default()
+    }
+}
+
+fn workspace_entries_under(
+    sessions: &Path,
+    root: &Path,
+    shared: &SharedArgs,
+    pricing: &PricingMap,
+) -> Vec<ccusage_core::LoadedEntry> {
+    crate::source::workspace_entries_from_sources(
+        &[directory_source(sessions)],
+        shared,
+        &WorkspaceRoot::parse(root).unwrap(),
+        Some(pricing),
+        CodexSpeedPolicy::Auto,
+        &Diagnostics::new("codex"),
+    )
+    .unwrap()
+}
+
+fn session_rows(
+    sessions: &Path,
+    shared: &SharedArgs,
+    pricing: &PricingMap,
+) -> BTreeMap<String, CodexGroup> {
+    load_groups_from_sources_with_diagnostics(
+        &[directory_source(sessions)],
+        shared,
+        AgentReportKind::Session,
+        WeekDay::Monday,
+        Some(pricing),
+        &Diagnostics::new("codex"),
+    )
+    .unwrap()
+    .0
+}
+
+fn assert_entries_add_up_to_session_rows(
+    entries: &[ccusage_core::LoadedEntry],
+    rows: &BTreeMap<String, CodexGroup>,
+    sessions: &[&str],
+    pricing: &PricingMap,
+) {
+    let mut labels = entries
+        .iter()
+        .map(|entry| entry.session_id.as_ref())
+        .collect::<Vec<_>>();
+    labels.sort_unstable();
+    labels.dedup();
+    assert_eq!(labels, sessions);
+    for session in sessions {
+        let group = &rows[*session];
+        let mut tokens = [0; 4];
+        let mut total = 0;
+        let mut cost = 0.0;
+        for entry in entries
+            .iter()
+            .filter(|entry| entry.session_id.as_ref() == *session)
+        {
+            let usage = entry.usage;
+            let counts = [
+                usage.input_tokens,
+                usage.output_tokens,
+                usage.cache_creation_input_tokens,
+                usage.cache_read_input_tokens,
+            ];
+            for (sum, count) in tokens.iter_mut().zip(counts) {
+                *sum += count;
+            }
+            total += counts.iter().sum::<u64>() + entry.extra_total_tokens;
+            cost += entry.cost;
+        }
+        assert_eq!(
+            tokens,
+            [
+                crate::report::non_cached_input_tokens(
+                    group.input_tokens,
+                    group.cached_input_tokens,
+                    group.cache_creation_tokens,
+                ),
+                group.output_tokens,
+                group.cache_creation_tokens,
+                group.cached_input_tokens,
+            ],
+            "{session}"
+        );
+        assert_eq!(total, group.total_tokens, "{session}");
+        let expected =
+            crate::report::calculate_group_cost(group, Some(pricing), CodexSpeedPolicy::Auto);
+        assert!(expected > 0.0, "{session} has no cost");
+        assert!(
+            (cost - expected).abs() <= expected * 1e-9,
+            "{session}: {cost} != {expected}"
+        );
+    }
+}
+
+#[test]
+fn workspace_entries_add_up_to_the_session_rows_of_a_fork_and_its_parent() {
+    ccusage_test_support::install_pricing_snapshots();
+    let pricing = PricingMap::load_embedded();
+    let fixture = ccusage_test_support::Fixture::new();
+    let work = fixture.root().join("work");
+    let parent_meta = session_meta_in(
+        &work.join("TT"),
+        "2026-05-12T08:00:00.000Z",
+        "parent-xyz",
+        None,
+    );
+    let fork_meta = session_meta_in(
+        &work.join("TR"),
+        "2026-05-12T08:30:00.000Z",
+        "fork-abc",
+        Some("parent-xyz"),
+    );
+    let [parent, fork] = parent_and_fork_requesting_at_the_same_instant();
+    fixture.write_file(
+        format!("sessions/{PARENT_ROLLOUT}.jsonl"),
+        with_header(&parent, std::slice::from_ref(&parent_meta)),
+    );
+    fixture.write_file(
+        format!("sessions/{FORK_ROLLOUT}.jsonl"),
+        with_header(&fork, &[fork_meta, parent_meta]),
+    );
+    let sessions = fixture.path("sessions");
+
+    let mut listed = Vec::new();
+    for single_thread in [true, false] {
+        let shared = shared_for(single_thread);
+        let rows = session_rows(&sessions, &shared, &pricing);
+        assert_eq!(rows[PARENT_ROLLOUT].input_tokens, 1_100);
+        assert_eq!(rows[FORK_ROLLOUT].input_tokens, 100);
+
+        let both = workspace_entries_under(&sessions, &work, &shared, &pricing);
+        assert_entries_add_up_to_session_rows(
+            &both,
+            &rows,
+            &[PARENT_ROLLOUT, FORK_ROLLOUT],
+            &pricing,
+        );
+        listed.push(format!("{both:?}"));
+
+        let fork_only = workspace_entries_under(&sessions, &work.join("TR"), &shared, &pricing);
+        assert_eq!(fork_only.len(), 1, "{fork_only:?}");
+        assert_eq!(fork_only[0].usage.input_tokens, 100);
+        assert_entries_add_up_to_session_rows(&fork_only, &rows, &[FORK_ROLLOUT], &pricing);
+    }
+    assert_eq!(listed[0], listed[1]);
+}
+
+#[test]
+fn workspace_entries_add_up_to_the_session_row_of_a_long_context_model() {
+    ccusage_test_support::install_pricing_snapshots();
+    let pricing = PricingMap::load_embedded();
+    let fixture = ccusage_test_support::Fixture::new();
+    let root = fixture.root().join("work").join("TR");
+    let request = |timestamp, input: u64, cached: u64, output: u64, extra: u64| {
+        token_count_line(
+            timestamp,
+            "gpt-5.6-sol",
+            json!({
+                "input_tokens": input,
+                "cached_input_tokens": cached,
+                "output_tokens": output,
+                "reasoning_output_tokens": 0,
+                "total_tokens": input + output + extra,
+            }),
+        )
+    };
+    fixture.write_file(
+        "sessions/long-context.jsonl",
+        [
+            session_meta_in(&root, "2026-07-09T08:00:00.000Z", "long-context", None),
+            service_tier_line("2026-07-09T08:00:00.000Z", "priority"),
+            request("2026-07-09T08:01:00.000Z", 280_000, 20_000, 500, 0),
+            service_tier_line("2026-07-09T08:02:00.000Z", "default"),
+            request("2026-07-09T08:03:00.000Z", 100_000, 50_000, 300, 7),
+        ]
+        .join("\n"),
+    );
+    let sessions = fixture.path("sessions");
+    let shared = shared_for(true);
+
+    let entries = workspace_entries_under(&sessions, &root, &shared, &pricing);
+
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_entries_add_up_to_session_rows(
+        &entries,
+        &session_rows(&sessions, &shared, &pricing),
+        &["long-context"],
+        &pricing,
+    );
+    assert!(entries[0].cost > entries[1].cost, "{entries:?}");
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| entry.extra_total_tokens)
+            .collect::<Vec<_>>(),
+        [0, 7]
+    );
+}
+
+#[test]
+fn workspace_entries_add_up_to_the_session_row_of_a_time_dependent_price() {
+    ccusage_test_support::install_pricing_snapshots();
+    let mut pricing = PricingMap::default();
+    pricing.load_json(
+        r#"{
+                "deepseek-v4-flash": {
+                    "litellm_provider": "deepseek",
+                    "input_cost_per_token": 0.00000014,
+                    "output_cost_per_token": 0.00000028,
+                    "cache_creation_input_token_cost": 0.000000123,
+                    "cache_read_input_token_cost": 0.0000000028
+                }
+            }"#,
+    );
+    let fixture = ccusage_test_support::Fixture::new();
+    let root = fixture.root().join("work").join("TR");
+    let request = |timestamp| {
+        token_count_line(
+            timestamp,
+            "deepseek-v4-flash",
+            json!({ "input_tokens": 1_000_000, "output_tokens": 0, "total_tokens": 1_000_000 }),
+        )
+    };
+    fixture.write_file(
+        "sessions/deepseek.jsonl",
+        [
+            session_meta_in(&root, "2026-08-16T15:00:00.000Z", "deepseek", None),
+            request("2026-08-16T15:59:59.000Z"),
+            request("2026-08-16T16:00:00.000Z"),
+            request("2026-08-17T01:00:00.000Z"),
+        ]
+        .join("\n"),
+    );
+    let sessions = fixture.path("sessions");
+    let shared = shared_for(true);
+
+    let entries = workspace_entries_under(&sessions, &root, &shared, &pricing);
+
+    assert_eq!(entries.len(), 3, "{entries:?}");
+    assert_entries_add_up_to_session_rows(
+        &entries,
+        &session_rows(&sessions, &shared, &pricing),
+        &["deepseek"],
+        &pricing,
+    );
+}
+
+#[test]
+fn workspace_entries_leave_out_a_request_credited_to_a_copy_outside_the_root() {
+    ccusage_test_support::install_pricing_snapshots();
+    let pricing = PricingMap::load_embedded();
+    let fixture = ccusage_test_support::Fixture::new();
+    let work = fixture.root().join("work");
+    let request = fork_token_count_line("2026-05-12T09:00:00.000Z", 100, 1_100);
+    let rollout = |folder: &str, id: &str| {
+        [
+            session_meta_in(&work.join(folder), "2026-05-12T08:00:00.000Z", id, None),
+            request.clone(),
+        ]
+        .join("\n")
+    };
+    fixture.write_file("sessions/a-original.jsonl", rollout("TT", "original"));
+    fixture.write_file("sessions/b-copy.jsonl", rollout("TR", "copy"));
+    let sessions = fixture.path("sessions");
+
+    for single_thread in [true, false] {
+        let shared = shared_for(single_thread);
+        assert!(
+            workspace_entries_under(&sessions, &work.join("TR"), &shared, &pricing).is_empty(),
+            "single_thread={single_thread}"
+        );
+        let original = workspace_entries_under(&sessions, &work.join("TT"), &shared, &pricing);
+        assert_entries_add_up_to_session_rows(
+            &original,
+            &session_rows(&sessions, &shared, &pricing),
+            &["a-original"],
+            &pricing,
+        );
+    }
+}
+
+#[test]
+fn workspace_entries_price_like_the_session_row_in_each_cost_mode() {
+    ccusage_test_support::install_pricing_snapshots();
+    let pricing = PricingMap::load_embedded();
+    let fixture = ccusage_test_support::Fixture::new();
+    let root = fixture.root().join("work").join("TR");
+    let request = |timestamp, model| {
+        token_count_line(
+            timestamp,
+            model,
+            json!({ "input_tokens": 10_000, "output_tokens": 1_000, "total_tokens": 11_000 }),
+        )
+    };
+    fixture.write_file(
+        "sessions/modes.jsonl",
+        [
+            session_meta_in(&root, "2026-09-15T09:00:00.000Z", "modes", None),
+            request("2026-09-15T09:01:00.000Z", "gpt-5"),
+            request("2026-09-15T09:02:00.000Z", "self-hosted-model"),
+        ]
+        .join("\n"),
+    );
+    let sessions = fixture.path("sessions");
+
+    let mut costs = Vec::new();
+    for mode in [crate::cli::CostMode::Auto, crate::cli::CostMode::Display] {
+        let shared = SharedArgs {
+            mode,
+            ..shared_for(true)
+        };
+        let entries = workspace_entries_under(&sessions, &root, &shared, &pricing);
+        let row = crate::source::unified_row_from_group(
+            ccusage_adapter_common::source::LoadKind::Session,
+            "modes",
+            &session_rows(&sessions, &shared, &pricing)["modes"],
+            Some(&pricing),
+            CodexSpeedPolicy::Auto,
+            mode,
+        );
+        let cost = entries.iter().map(|entry| entry.cost).sum::<f64>();
+        let missing = entries
+            .iter()
+            .filter_map(|entry| entry.missing_pricing_model.as_deref())
+            .collect::<Vec<_>>();
+        let row_missing = row
+            .usage
+            .model_breakdowns
+            .iter()
+            .filter(|breakdown| breakdown.missing_pricing)
+            .map(|breakdown| breakdown.model_name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(entries.len(), 2, "{mode:?}: {entries:?}");
+        assert!(
+            (cost - row.usage.total_cost).abs() <= row.usage.total_cost * 1e-9,
+            "{mode:?}: {cost} != {}",
+            row.usage.total_cost
+        );
+        assert_eq!(missing, row_missing, "{mode:?}");
+        costs.push((cost, missing.len()));
+    }
+    assert!(costs[0].0 > 0.0 && costs[0].1 == 1, "{costs:?}");
+    assert_eq!(costs[1], (0.0, 0));
+}
+
+#[test]
+fn workspace_entries_leave_out_a_rollout_without_a_first_line_folder() {
+    ccusage_test_support::install_pricing_snapshots();
+    let pricing = PricingMap::load_embedded();
+    let fixture = ccusage_test_support::Fixture::new();
+    let root = fixture.root().join("work").join("TR");
+    let request = |timestamp| {
+        token_count_line(
+            timestamp,
+            "gpt-5",
+            json!({ "input_tokens": 10_000, "output_tokens": 1_000, "total_tokens": 11_000 }),
+        )
+    };
+    let later_folder = session_meta_in(&root, "2026-09-15T09:00:00.000Z", "copied", None);
+    fixture.write_file(
+        "sessions/no-folder.jsonl",
+        [
+            session_meta_line("2026-09-15T09:00:00.000Z", "no-folder", None),
+            later_folder.clone(),
+            request("2026-09-15T09:01:00.000Z"),
+        ]
+        .join("\n"),
+    );
+    fixture.write_file(
+        "sessions/no-meta.jsonl",
+        [request("2026-09-15T09:02:00.000Z"), later_folder].join("\n"),
+    );
+    let sessions = fixture.path("sessions");
+    let shared = shared_for(true);
+
+    let rows = session_rows(&sessions, &shared, &pricing);
+    assert_eq!(
+        rows.iter()
+            .map(|(session, group)| (session.as_str(), group.total_tokens))
+            .collect::<Vec<_>>(),
+        [("no-folder", 11_000), ("no-meta", 11_000)]
+    );
+    let entries = workspace_entries_under(&sessions, &root, &shared, &pricing);
+    assert!(entries.is_empty(), "{entries:?}");
+}
+
+#[test]
+fn workspace_entries_match_the_folder_by_the_workspace_root_rule() {
+    ccusage_test_support::install_pricing_snapshots();
+    let pricing = PricingMap::load_embedded();
+    let fixture = ccusage_test_support::Fixture::new();
+    let root = fixture.root().join("work").join("TR");
+    let separator = std::path::MAIN_SEPARATOR;
+    let mut spelled = format!("{}{separator}Client{separator}", root.display())
+        .chars()
+        .map(|char| match char {
+            '/' => '\\',
+            '\\' => '/',
+            char => char,
+        })
+        .collect::<String>();
+    if cfg!(windows) {
+        spelled.make_ascii_uppercase();
+    }
+    let folder = Path::new(&spelled);
+    fixture.write_file(
+        "sessions/spelled.jsonl",
+        [
+            session_meta_in(folder, "2026-09-15T09:00:00.000Z", "spelled", None),
+            token_count_line(
+                "2026-09-15T09:01:00.000Z",
+                "gpt-5",
+                json!({ "input_tokens": 10_000, "output_tokens": 1_000, "total_tokens": 11_000 }),
+            ),
+        ]
+        .join("\n"),
+    );
+    let sessions = fixture.path("sessions");
+    let shared = shared_for(true);
+
+    let entries = workspace_entries_under(&sessions, &root, &shared, &pricing);
+
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_entries_add_up_to_session_rows(
+        &entries,
+        &session_rows(&sessions, &shared, &pricing),
+        &["spelled"],
+        &pricing,
+    );
+}
