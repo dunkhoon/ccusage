@@ -30,6 +30,7 @@ mod test_source;
 pub mod testing;
 pub mod timestamps;
 pub mod units;
+pub mod workspace;
 
 #[cfg(any(test, feature = "testing"))]
 pub use pipeline::parity;
