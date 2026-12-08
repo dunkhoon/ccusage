@@ -1,0 +1,450 @@
+#![cfg(test)]
+
+use std::process::Output;
+
+use ccusage_test_support::Fixture;
+
+mod support;
+
+const SONNET: &str = "claude-sonnet-4-20250514";
+const OPUS: &str = "claude-opus-4-20250514";
+
+struct Folders {
+    root: String,
+    subfolder: String,
+    sibling: String,
+    outside: String,
+}
+
+impl Folders {
+    fn new(fixture: &Fixture) -> Self {
+        let folder = |names: &[&str]| {
+            let mut path = fixture.root().join("work");
+            path.extend(names);
+            path.to_string_lossy().into_owned()
+        };
+        Self {
+            root: folder(&["TR"]),
+            subfolder: folder(&["TR", "Client"]),
+            sibling: folder(&["TR2"]),
+            outside: folder(&["TT"]),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Request<'a> {
+    timestamp: &'a str,
+    session: &'a str,
+    id: &'a str,
+    model: &'a str,
+    cost: f64,
+    tokens: [u64; 2],
+    cwd: Option<&'a str>,
+}
+
+impl<'a> Request<'a> {
+    fn new(
+        session: &'a str,
+        id: &'a str,
+        model: &'a str,
+        cost: f64,
+        tokens: [u64; 2],
+        cwd: Option<&'a str>,
+    ) -> Self {
+        Self {
+            timestamp: "2026-09-15T10:00:00Z",
+            session,
+            id,
+            model,
+            cost,
+            tokens,
+            cwd,
+        }
+    }
+
+    fn at(self, timestamp: &'a str) -> Self {
+        Self { timestamp, ..self }
+    }
+
+    fn line(&self) -> serde_json::Value {
+        let [input, output] = self.tokens;
+        let mut line = serde_json::json!({
+            "timestamp": self.timestamp,
+            "sessionId": self.session,
+            "requestId": format!("request-{}", self.id),
+            "costUSD": self.cost,
+            "message": {
+                "id": format!("message-{}", self.id),
+                "model": self.model,
+                "usage": { "input_tokens": input, "output_tokens": output },
+            },
+        });
+        if let Some(cwd) = self.cwd {
+            line["cwd"] = cwd.into();
+        }
+        line
+    }
+}
+
+fn write_session(fixture: &Fixture, path: &str, requests: &[Request<'_>]) {
+    let lines = requests
+        .iter()
+        .map(|request| request.line().to_string())
+        .collect::<Vec<_>>();
+    fixture.write_file(path, lines.join("\n"));
+}
+
+fn command(fixture: &Fixture) -> std::process::Command {
+    let mut command = support::hermetic_command(fixture.root());
+    command
+        .env("CLAUDE_CONFIG_DIR", fixture.root())
+        .env("COLUMNS", "200");
+    command
+}
+
+fn workspace_output(fixture: &Fixture, root: &str, extra: &[&str]) -> Output {
+    command(fixture)
+        .args(["session", "--workspace", root])
+        .args(["--mode", "display", "--offline", "--timezone", "UTC"])
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
+fn workspace_report(fixture: &Fixture, root: &str, extra: &[&str]) -> String {
+    let output = workspace_output(fixture, root, &[&["--report"], extra].concat());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn report_without_temporary_root(report: &str) -> &str {
+    let title_box_end = report.find('\u{256f}').expect("the report has a title box");
+    let below = &report[title_box_end..];
+    &below[below.find('\n').unwrap() + 1..]
+}
+
+#[derive(Debug, PartialEq)]
+struct Total {
+    tokens: u64,
+    cost: String,
+    requests: usize,
+}
+
+fn workspace_total(report: &str) -> Total {
+    let line = report
+        .lines()
+        .find_map(|line| line.strip_prefix("Workspace total: "))
+        .unwrap_or_else(|| panic!("no workspace total in {report}"));
+    let parts = line.split(", ").collect::<Vec<_>>();
+    let [tokens, cost, requests] = parts.as_slice() else {
+        panic!("unexpected workspace total: {line}");
+    };
+    Total {
+        tokens: tokens
+            .trim_end_matches(" tokens")
+            .replace(',', "")
+            .parse()
+            .unwrap(),
+        cost: cost.to_string(),
+        requests: requests.trim_end_matches(" requests").parse().unwrap(),
+    }
+}
+
+fn total_of(requests: &[Request<'_>]) -> Total {
+    Total {
+        tokens: requests.iter().flat_map(|request| request.tokens).sum(),
+        cost: format!(
+            "${:.2}",
+            requests.iter().map(|request| request.cost).sum::<f64>()
+        ),
+        requests: requests.len(),
+    }
+}
+
+#[test]
+fn workspace_report_counts_only_lines_under_the_root() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    let root = Some(folders.root.as_str());
+    let root_first = Request::new("session-root", "root-1", OPUS, 2.5, [100, 20], root);
+    let root_subfolder = Request::new(
+        "session-root",
+        "root-2",
+        SONNET,
+        0.5,
+        [40, 8],
+        Some(&folders.subfolder),
+    )
+    .at("2026-09-15T10:05:00Z");
+    let root_no_folder = Request::new("session-root", "root-3", SONNET, 7.0, [70, 7], None)
+        .at("2026-09-15T10:10:00Z");
+    write_session(
+        &fixture,
+        "projects/project-root/session-root.jsonl",
+        &[root_first, root_subfolder, root_no_folder],
+    );
+    write_session(
+        &fixture,
+        "projects/project-sibling/session-sibling.jsonl",
+        &[Request::new(
+            "session-sibling",
+            "sibling-1",
+            OPUS,
+            9.0,
+            [900, 90],
+            Some(&folders.sibling),
+        )
+        .at("2026-09-15T11:00:00Z")],
+    );
+    let switch_in = Request::new("session-switch", "switch-1", SONNET, 1.25, [60, 6], root)
+        .at("2026-09-15T12:00:00Z");
+    let switch_out = Request::new(
+        "session-switch",
+        "switch-2",
+        OPUS,
+        4.0,
+        [400, 40],
+        Some(&folders.outside),
+    )
+    .at("2026-09-15T12:05:00Z");
+    let switch_back = Request::new("session-switch", "switch-3", OPUS, 1.75, [80, 16], root)
+        .at("2026-09-15T12:10:00Z");
+    write_session(
+        &fixture,
+        "projects/project-switch/session-switch.jsonl",
+        &[switch_in, switch_out, switch_back],
+    );
+
+    let report = workspace_report(&fixture, &folders.root, &[]);
+
+    assert!(
+        report.contains(&format!("Workspace Usage Report - {}", folders.root)),
+        "{report}"
+    );
+    assert_eq!(
+        workspace_total(&report),
+        total_of(&[root_first, root_subfolder, switch_in, switch_back]),
+        "{report}"
+    );
+    for outside in ["$9.00", "$4.00", "$7.00"] {
+        assert!(!report.contains(outside), "{outside} is outside: {report}");
+    }
+    insta::assert_snapshot!(report_without_temporary_root(&report));
+}
+
+#[test]
+fn workspace_report_includes_subagent_transcripts() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    let main = Request::new(
+        "session-a",
+        "main",
+        OPUS,
+        2.0,
+        [100, 10],
+        Some(&folders.root),
+    );
+    let subagent = Request::new(
+        "session-a",
+        "subagent",
+        SONNET,
+        0.5,
+        [50, 5],
+        Some(&folders.subfolder),
+    )
+    .at("2026-09-15T10:01:00Z");
+    write_session(&fixture, "projects/project-a/session-a.jsonl", &[main]);
+    let mut subagent_line = subagent.line();
+    subagent_line["isSidechain"] = true.into();
+    fixture.write_file(
+        "projects/project-a/session-a/subagents/agent-a.jsonl",
+        subagent_line.to_string(),
+    );
+
+    let report = workspace_report(&fixture, &folders.root, &[]);
+
+    assert_eq!(
+        workspace_total(&report),
+        total_of(&[main, subagent]),
+        "{report}"
+    );
+    assert!(report.contains(SONNET), "{report}");
+}
+
+#[test]
+fn workspace_report_window_cuts_requests() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    let request = |id, cost, timestamp| {
+        Request::new("session-a", id, SONNET, cost, [10, 1], Some(&folders.root)).at(timestamp)
+    };
+    let inside = request("inside", 0.5, "2026-09-15T12:00:00Z");
+    write_session(
+        &fixture,
+        "projects/project-a/session-a.jsonl",
+        &[
+            request("before", 3.0, "2026-09-14T23:30:00Z"),
+            inside,
+            request("after", 6.0, "2026-09-16T00:30:00Z"),
+        ],
+    );
+
+    let report = workspace_report(
+        &fixture,
+        &folders.root,
+        &["--since", "20260915", "--until", "20260915"],
+    );
+
+    assert_eq!(workspace_total(&report), total_of(&[inside]), "{report}");
+    for cut in ["2026-09-14", "2026-09-16", "$3.00", "$6.00"] {
+        assert!(
+            !report.contains(cut),
+            "{cut} is outside the window: {report}"
+        );
+    }
+}
+
+#[test]
+fn workspace_report_html_has_agent_column() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    write_session(
+        &fixture,
+        "projects/project-a/session-a.jsonl",
+        &[Request::new(
+            "session-a",
+            "a",
+            OPUS,
+            2.0,
+            [100, 10],
+            Some(&folders.root),
+        )],
+    );
+    let path = fixture.path("w.html");
+
+    let output = workspace_output(&fixture, &folders.root, &["--html", path.to_str().unwrap()]);
+
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!("Wrote HTML report to {}", path.display())),
+        "{stderr}"
+    );
+    let html = std::fs::read_to_string(&path).unwrap();
+    for needle in [
+        "Workspace Usage Report",
+        "<th>Agent</th>",
+        "<td>Claude</td>",
+        OPUS,
+        "$2.00",
+    ] {
+        assert!(html.contains(needle), "{needle} is missing from {html}");
+    }
+}
+
+#[test]
+fn workspace_report_without_matches_prints_notice() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    write_session(
+        &fixture,
+        "projects/project-a/session-a.jsonl",
+        &[Request::new(
+            "session-a",
+            "a",
+            OPUS,
+            2.0,
+            [100, 10],
+            Some(&folders.outside),
+        )],
+    );
+    let path = fixture.path("w.html");
+
+    let output = workspace_output(&fixture, &folders.root, &["--html", path.to_str().unwrap()]);
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains(&format!("No usage found under {}", folders.root)),
+        "{stderr}"
+    );
+    assert!(!path.exists(), "no HTML file is written");
+}
+
+#[test]
+fn claude_workspace_total_matches_session_rows() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    let sessions = [
+        (
+            "session-x",
+            Some(folders.root.as_str()),
+            [(OPUS, 2.25, [120, 12]), (SONNET, 0.5, [30, 3])],
+        ),
+        (
+            "session-y",
+            Some(folders.subfolder.as_str()),
+            [(SONNET, 1.0, [60, 6]), (SONNET, 0.75, [45, 5])],
+        ),
+        (
+            "session-z",
+            Some(folders.sibling.as_str()),
+            [(OPUS, 8.0, [800, 80]), (OPUS, 3.0, [300, 30])],
+        ),
+    ];
+    let ids = ["first", "second"];
+    for (session, cwd, requests) in sessions {
+        let ids = ids.map(|id| format!("{session}-{id}"));
+        let requests = requests
+            .iter()
+            .zip(&ids)
+            .map(|(&(model, cost, tokens), id)| Request::new(session, id, model, cost, tokens, cwd))
+            .collect::<Vec<_>>();
+        write_session(
+            &fixture,
+            &format!("projects/project-{session}/{session}.jsonl"),
+            &requests,
+        );
+    }
+
+    let output = command(&fixture)
+        .args(["claude", "session", "--json"])
+        .args(["--mode", "display", "--offline", "--timezone", "UTC"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let rows: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let under_root = rows["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| matches!(row["sessionId"].as_str(), Some("session-x" | "session-y")))
+        .collect::<Vec<_>>();
+    assert_eq!(under_root.len(), 2, "{rows}");
+    let tokens = under_root
+        .iter()
+        .map(|row| row["totalTokens"].as_u64().unwrap())
+        .sum::<u64>();
+    let cost = under_root
+        .iter()
+        .map(|row| row["totalCost"].as_f64().unwrap())
+        .sum::<f64>();
+
+    let report = workspace_report(&fixture, &folders.root, &[]);
+
+    assert_eq!(
+        workspace_total(&report),
+        Total {
+            tokens,
+            cost: format!("${cost:.2}"),
+            requests: 4,
+        },
+        "{report}"
+    );
+}
