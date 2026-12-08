@@ -344,6 +344,12 @@
 			"description": "Filter to specific session ID"
 		}
 	],
+	"session_workspace_options": [
+		{
+			"flags": "--workspace <path>",
+			"description": "With --report or --html, report every request recorded in this folder or below it, with an Agent column"
+		}
+	],
 	"shared_claude_options": [
 		{
 			"flags": "-s, --since <since>",

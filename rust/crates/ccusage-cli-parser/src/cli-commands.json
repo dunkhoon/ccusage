@@ -13,6 +13,7 @@
 			"all_agent_options",
 			"session_options",
 			"claude_session_report_options",
+			"session_workspace_options",
 			"claude_project_options",
 			"unified_order_options"
 		],

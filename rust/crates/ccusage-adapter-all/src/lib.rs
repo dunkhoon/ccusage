@@ -2,6 +2,9 @@ mod loader;
 mod report;
 mod sources;
 mod types;
+mod workspace;
+
+pub use workspace::run_workspace_report;
 
 use ccusage_cli::{AgentCommand, StandardAgent};
 use ccusage_core::{

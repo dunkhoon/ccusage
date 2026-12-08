@@ -130,7 +130,9 @@ mod tests {
             .chain(args.iter().map(OsString::from))
             .collect::<Vec<_>>();
         let cli = try_parse_with(argv.clone(), &config)?;
-        let Command::All(mut unified) = cli else {
+        let (Command::All(mut unified)
+        | Command::Workspace(ccusage_cli::WorkspaceReportArgs { mut unified, .. })) = cli
+        else {
             return Err("expected a unified report".to_string());
         };
         resolve(&mut unified, &argv, &config)?;
@@ -522,6 +524,22 @@ mod tests {
             unified.sources["pi"].options.pi_path.as_deref(),
             Some("/data/pi/sessions")
         );
+    }
+
+    #[test]
+    fn resolves_sources_for_the_workspace_report() {
+        let unified = unified_with_config(
+            &["session", "--workspace", "D:/Work/TR", "--report"],
+            REPORT_CONFIG,
+        );
+
+        let codex = &unified.sources["codex"];
+        assert_eq!(
+            codex.shared.since.map(|date| date.to_string()).as_deref(),
+            Some("20260304")
+        );
+        assert_eq!(codex.shared.mode, CostMode::Calculate);
+        assert_eq!(unified.sources["claude"].shared.mode, CostMode::Display);
     }
 
     #[test]

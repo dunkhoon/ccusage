@@ -19,5 +19,5 @@ pub use types::{
     DATE_BOUND_FORMATS, DailyArgs, NamedPiStore, NoConfig, PeriodUnit, PricingOverride,
     ReportClock, ReportTimezone, SessionArgs, SessionReportOptions, SharedArgs, SortOrder,
     SourceArgs, StatuslineArgs, TelemetryAction, VisualBurnRate, WeekDay, WeeklyArgs,
-    session_cost_ordering,
+    WorkspaceReportArgs, session_cost_ordering,
 };

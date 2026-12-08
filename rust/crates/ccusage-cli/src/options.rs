@@ -38,6 +38,7 @@ fn option(arg: &str) -> Option<OptionSpec> {
         "-w" | "--start-of-week" => (true, false),
         "-i" | "--id" => (true, false),
         "--html" => (true, false),
+        "--workspace" => (true, false),
         "-t" | "--token-limit" => (true, false),
         "-n" | "--session-length" => (true, false),
         "-B" | "--visual-burn-rate" => (true, false),

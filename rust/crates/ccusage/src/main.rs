@@ -35,6 +35,7 @@ fn main() -> Result<ExitCode> {
     telemetry::start(Some(&command));
     let result = match command {
         Command::All(args) => adapter::all::run(args),
+        Command::Workspace(args) => adapter::all::run_workspace_report(args),
         Command::Claude { report, project } => {
             adapter::claude::run_report(report, project.as_deref())
         }

@@ -55,12 +55,17 @@ pub(super) fn parse_session_report_arg(
     }
 }
 
-pub(super) fn validate_session_report(args: &SessionArgs) -> Result<(), String> {
+pub(super) fn validate_session_report(
+    args: &SessionArgs,
+    required_options: &str,
+) -> Result<(), String> {
     if args.report.is_none() {
         return Ok(());
     }
     if args.id.is_none() {
-        return Err("The --report and --html options require --id.".to_string());
+        return Err(format!(
+            "The --report and --html options require {required_options}."
+        ));
     }
     if args.shared.json || args.shared.jq.is_some() {
         return Err(

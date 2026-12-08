@@ -28,6 +28,13 @@ fn cli_snapshot(cli: Command) -> Value {
 fn command_snapshot(command: Command) -> Value {
     match command {
         Command::All(args) => agent_command_snapshot("all", args),
+        Command::Workspace(args) => json!({
+            "type": "workspace",
+            "root": args.root,
+            "report": { "html": args.report.html },
+            "project": args.unified.options.claude_project.clone(),
+            "unified": agent_command_snapshot("all", args.unified),
+        }),
         Command::Claude {
             report: ClaudeReport::Daily(args),
             project,
@@ -221,6 +228,19 @@ fn snapshots_representative_cli_parse_shapes() {
             ])),
         }),
         json!({
+            "case": "root session workspace report",
+            "cli": cli_snapshot(parse(&[
+                "ccusage",
+                "session",
+                "--workspace",
+                "D:/Work/TR",
+                "--html",
+                "w.html",
+                "--project",
+                "repo",
+            ])),
+        }),
+        json!({
             "case": "grok daily",
             "cli": cli_snapshot(parse(&["ccusage", "grok", "daily", "--json"])),
         }),
@@ -312,6 +332,10 @@ fn snapshots_cli_parse_error_guidance() {
         json!({
             "args": ["ccusage", "session", "--id", "abc", "--report", "--json"],
             "error": parse_error(&["ccusage", "session", "--id", "abc", "--report", "--json"]),
+        }),
+        json!({
+            "args": ["ccusage", "session", "--workspace", "D:/Work/TR"],
+            "error": parse_error(&["ccusage", "session", "--workspace", "D:/Work/TR"]),
         }),
         json!({
             "args": ["ccusage", "codex", "yearly"],

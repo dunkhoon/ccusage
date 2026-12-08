@@ -59,6 +59,16 @@ fn session_report_options_are_listed_for_claude_and_root_session_only() {
 }
 
 #[test]
+fn workspace_option_is_listed_for_root_session_only() {
+    let help = help_text_for_args(&["session".to_string()]);
+    assert!(help.contains("--workspace <path>"));
+    for agent in ["claude", "codex", "opencode"] {
+        let help = help_text_for_args(&[agent.to_string(), "session".to_string()]);
+        assert!(!help.contains("--workspace"), "{agent}");
+    }
+}
+
+#[test]
 fn contextual_agent_help_lists_agent_subcommands() {
     let help = help_text_for_args(&["claude".to_string()]);
 
