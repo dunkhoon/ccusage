@@ -2928,6 +2928,28 @@ fn workspace_entries_report_a_database_without_session_folders_as_unmatched() {
 }
 
 #[test]
+fn workspace_entries_skip_nothing_from_a_database_without_usage_rows() {
+    let fixture = fs_fixture!({});
+    let db = fixture.path("opencode.db");
+    create_db_session_message_table(&db, true);
+    sqlite::open(&db)
+        .unwrap()
+        .execute("CREATE TABLE session (id TEXT PRIMARY KEY)")
+        .unwrap();
+    let loaded = load_workspace(
+        fixture.root(),
+        &fixture.path("workspace"),
+        &SharedArgs {
+            mode: CostMode::Display,
+            ..SharedArgs::default()
+        },
+    );
+
+    assert!(loaded.entries.is_empty());
+    assert!(!loaded.unmatched);
+}
+
+#[test]
 fn workspace_entries_pair_claude_agent_turns_with_their_claude_session() {
     let fixture = fs_fixture!({});
     let db = fixture.path("opencode.db");

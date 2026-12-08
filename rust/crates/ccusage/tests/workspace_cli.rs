@@ -730,3 +730,67 @@ fn workspace_report_notes_legacy_opencode_storage() {
         "{stderr}"
     );
 }
+
+#[test]
+fn workspace_report_notes_legacy_opencode_storage_beside_a_database() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    let db = opencode_database(&fixture, &[("session-x", &folders.root)]);
+    insert_opencode_messages(
+        &db,
+        &[OpenCodeMessage {
+            id: "x-1",
+            session: "session-x",
+            timestamp: "2026-09-15T10:00:00Z",
+            model: SONNET,
+            cost: 0.5,
+            tokens: [100, 10],
+        }],
+    );
+    drop(db);
+    fixture.write_file(
+        "opencode/storage/message/session-a/msg-1.json",
+        r#"{"id":"msg-1","sessionID":"session-a","providerID":"anthropic","modelID":"claude-sonnet-4-20250514","time":{"created":1767312000000},"tokens":{"input":1,"output":1}}"#,
+    );
+
+    let output = workspace_output_from(opencode_command(&fixture), &folders.root, &["--report"]);
+
+    assert!(output.status.success(), "{output:?}");
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        workspace_total(&report),
+        Total {
+            tokens: 110,
+            cost: "$0.50".to_string(),
+            requests: 1,
+        },
+        "{report}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stderr
+            .matches("OpenCode data without a session folder cannot be matched")
+            .count(),
+        1,
+        "{stderr}"
+    );
+}
+
+#[test]
+fn workspace_report_does_not_note_an_empty_opencode_database() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    fixture.create_dir_all("projects");
+    fixture.write_file("opencode/opencode.db", "");
+
+    let output = workspace_output_from(opencode_command(&fixture), &folders.root, &["--report"]);
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("No usage found under"), "{stderr}");
+    assert!(
+        !stderr.contains("OpenCode data without a session folder"),
+        "{stderr}"
+    );
+}

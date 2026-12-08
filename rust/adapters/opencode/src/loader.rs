@@ -34,7 +34,7 @@ mod session_messages;
 use files::{db_path, load_directories};
 use forks::fork_copy_cutoffs;
 use messages::load_message_rows;
-use schema::{Table, TableSchema};
+use schema::{Table, TableSchema, table_exists};
 use session_aggregate::load_session_aggregate_entries;
 use session_messages::load_session_message_rows;
 
@@ -146,6 +146,18 @@ fn has_legacy_messages(opencode_dir: &Path, diagnostics: &Diagnostics) -> bool {
     )
 }
 
+fn holds_usage(connection: &sqlite::Connection, db_path: &Path, diagnostics: &Diagnostics) -> bool {
+    [Table::Message, Table::SessionMessage, Table::SessionV2]
+        .into_iter()
+        .any(|table| {
+            table_exists(connection, table, db_path, diagnostics)
+                && connection
+                    .prepare(format!("SELECT 1 FROM {} LIMIT 1", table.name()))
+                    .and_then(|mut statement| statement.next())
+                    .is_ok_and(|state| state == sqlite::State::Row)
+        })
+}
+
 pub(super) struct WorkspaceEntries {
     pub(super) entries: Vec<LinkedEntry>,
     pub(super) unmatched: bool,
@@ -163,25 +175,22 @@ pub(super) fn load_workspace_entries(
     let mut collector = EntryCollector::default();
     let mut unmatched = false;
     for directory in directories {
+        unmatched |= has_legacy_messages(directory, diagnostics);
         let Some(db_path) = db_path(directory, diagnostics) else {
-            unmatched |= has_legacy_messages(directory, diagnostics);
             continue;
         };
         let connection = match ccusage_adapter_common::sqlite::open_read_only(&db_path) {
             Ok(connection) => connection,
             Err(error) => {
                 error.record(&db_path, diagnostics);
-                unmatched = true;
                 continue;
             }
         };
-        let Some(schema) = TableSchema::probe(&connection, Table::Session, &db_path, diagnostics)
-        else {
-            unmatched = true;
-            continue;
-        };
-        if !schema.has_all(&["id", "directory"]) {
-            unmatched = true;
+        let records_folders =
+            TableSchema::probe(&connection, Table::Session, &db_path, diagnostics)
+                .is_some_and(|schema| schema.has_all(&["id", "directory"]));
+        if !records_folders {
+            unmatched |= holds_usage(&connection, &db_path, diagnostics);
             continue;
         }
         let mut statement = match connection.prepare("SELECT id, directory FROM session") {
