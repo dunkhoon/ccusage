@@ -84,9 +84,20 @@ fn share_cell(permille: u32, index: usize) -> String {
     )
 }
 
-fn model_row(row: &ModelRow, index: usize, with_cost: bool) -> String {
-    let mut html = format!(
-        "<tr><td><span class=\"model\"><span class=\"dot {}\"></span>{}</span></td>{}",
+fn model_row(row: &ModelRow, index: usize, with_cost: bool, shows_agent: bool) -> String {
+    let mut html = String::from("<tr>");
+    if shows_agent {
+        let _ = write!(
+            html,
+            "<td>{}</td><td class=\"left\">",
+            escape_html(row.agent)
+        );
+    } else {
+        html.push_str("<td>");
+    }
+    let _ = write!(
+        html,
+        "<span class=\"model\"><span class=\"dot {}\"></span>{}</span></td>{}",
         palette_class(index),
         escape_html(&row.model),
         model_cells(&row.tokens),
@@ -104,31 +115,45 @@ fn model_row(row: &ModelRow, index: usize, with_cost: bool) -> String {
 }
 
 fn models_section(report: &SessionReport, with_cost: bool) -> String {
+    let shows_agent = report.scope.shows_agent();
     let mut html = String::from("<section><h2>Models</h2>");
     if with_cost {
         html.push_str("<div class=\"split\">");
         for (index, row) in report.models.iter().enumerate() {
+            let label = if shows_agent {
+                format!("{} {}", row.agent, row.model)
+            } else {
+                row.model.clone()
+            };
             let _ = write!(
                 html,
                 "<div class=\"{}\" style=\"width:{}\" title=\"{}\"></div>",
                 palette_class(index),
                 format_permille(row.cost_share_permille),
-                escape_html(&row.model),
+                escape_html(&label),
             );
         }
         html.push_str("</div>");
     }
+    html.push_str(if shows_agent {
+        "<table><thead><tr><th>Agent</th><th class=\"left\">Model</th>"
+    } else {
+        "<table><thead><tr><th>Model</th>"
+    });
     html.push_str(
-        "<table><thead><tr><th>Model</th><th>Input</th><th>Output</th><th>Cache create</th><th>Cache read</th><th>Cache read %</th>",
+        "<th>Input</th><th>Output</th><th>Cache create</th><th>Cache read</th><th>Cache read %</th>",
     );
     if with_cost {
         html.push_str("<th>Cost (USD)</th><th>Cost share</th>");
     }
     html.push_str("</tr></thead><tbody>");
     for (index, row) in report.models.iter().enumerate() {
-        html.push_str(&model_row(row, index, with_cost));
+        html.push_str(&model_row(row, index, with_cost, shows_agent));
     }
     html.push_str("</tbody><tfoot><tr><td>Total</td>");
+    if shows_agent {
+        html.push_str("<td></td>");
+    }
     html.push_str(&model_cells(&report.totals.tokens));
     if with_cost {
         let share = report
@@ -152,9 +177,14 @@ fn models_section(report: &SessionReport, with_cost: bool) -> String {
     html
 }
 
-fn request_row(rank: usize, request: &RequestRow) -> String {
+fn request_row(rank: usize, request: &RequestRow, shows_agent: bool) -> String {
+    let agent = if shows_agent {
+        format!("<td class=\"left\">{}</td>", escape_html(request.agent))
+    } else {
+        String::new()
+    };
     format!(
-        "<tr><td>{rank}</td><td class=\"left\">{}</td><td class=\"left\"><span class=\"model\">{}</span></td><td>{}</td><td>{}</td></tr>",
+        "<tr><td>{rank}</td><td class=\"left\">{}</td>{agent}<td class=\"left\"><span class=\"model\">{}</span></td><td>{}</td><td>{}</td></tr>",
         escape_html(&request.timestamp),
         escape_html(&request.model),
         format_number(request.tokens.total),
@@ -166,20 +196,27 @@ fn requests_section(report: &SessionReport) -> String {
     if report.top_requests.is_empty() {
         return String::new();
     }
-    let mut html = String::from(
-        "<section><h2>Most expensive requests (top 5)</h2><table><thead><tr><th>Rank</th><th class=\"left\">Time</th><th class=\"left\">Model</th><th>Total tokens</th><th>Cost (USD)</th></tr></thead><tbody>",
+    let shows_agent = report.scope.shows_agent();
+    let agent = if shows_agent {
+        "<th class=\"left\">Agent</th>"
+    } else {
+        ""
+    };
+    let mut html = format!(
+        "<section><h2>Most expensive requests (top 5)</h2><table><thead><tr><th>Rank</th><th class=\"left\">Time</th>{agent}<th class=\"left\">Model</th><th>Total tokens</th><th>Cost (USD)</th></tr></thead><tbody>",
     );
     for (index, request) in report.top_requests.iter().enumerate() {
-        html.push_str(&request_row(index + 1, request));
+        html.push_str(&request_row(index + 1, request, shows_agent));
     }
     html.push_str("</tbody></table></section>");
     html
 }
 
 pub(super) fn render_session_report_html(report: &SessionReport, with_cost: bool) -> String {
-    let session_id = escape_html(&report.session_id);
-    let name = report.title.as_deref().map_or_else(String::new, |title| {
-        format!("<p class=\"name\">{}</p>\n", escape_html(title))
+    let heading = report.scope.heading();
+    let subject = escape_html(&report.scope.subject());
+    let name = report.scope.name().map_or_else(String::new, |name| {
+        format!("<p class=\"name\">{}</p>\n", escape_html(name))
     });
     let mut cards = String::new();
     if with_cost {
@@ -202,8 +239,8 @@ pub(super) fn render_session_report_html(report: &SessionReport, with_cost: bool
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
 <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\n\
-<title>Claude Code Session Report - {session_id}</title>\n<style>{STYLE}</style>\n</head>\n<body>\n<main>\n\
-<h1>Claude Code Session Report</h1>\n{name}<p class=\"id\">{session_id}</p>\n\
+<title>{heading} - {subject}</title>\n<style>{STYLE}</style>\n</head>\n<body>\n<main>\n\
+<h1>{heading}</h1>\n{name}<p class=\"id\">{subject}</p>\n\
 <div class=\"cards\">{cards}</div>\n{}\n{}\n</main>\n</body>\n</html>\n",
         models_section(report, with_cost),
         requests_section(report),
@@ -225,8 +262,9 @@ pub fn write_session_report_html(
 
 #[cfg(test)]
 mod tests {
-    use super::super::SessionTotals;
+    use super::super::{ReportScope, SessionTotals};
     use super::*;
+    use crate::workspace::WorkspaceRoot;
 
     fn tokens(input: u64, output: u64, cache_creation: u64, cache_read: u64) -> TokenBreakdown {
         TokenBreakdown {
@@ -240,8 +278,10 @@ mod tests {
 
     fn report(model: &str) -> SessionReport {
         SessionReport {
-            session_id: "session-a".to_string(),
-            title: None,
+            scope: ReportScope::Session {
+                id: "session-a".to_string(),
+                title: None,
+            },
             totals: SessionTotals {
                 tokens: tokens(100, 20, 0, 100),
                 cost: 4.0,
@@ -249,12 +289,14 @@ mod tests {
             },
             models: vec![
                 ModelRow {
+                    agent: "Claude",
                     model: model.to_string(),
                     tokens: tokens(60, 10, 0, 100),
                     cost: 3.0,
                     cost_share_permille: 750,
                 },
                 ModelRow {
+                    agent: "Codex",
                     model: "claude-sonnet-4".to_string(),
                     tokens: tokens(40, 10, 0, 0),
                     cost: 1.0,
@@ -262,12 +304,23 @@ mod tests {
                 },
             ],
             top_requests: vec![RequestRow {
+                agent: "Claude",
                 timestamp: "2026-09-15 12:00:00".to_string(),
                 model: model.to_string(),
                 tokens: tokens(60, 10, 0, 100),
                 cost: 3.0,
             }],
+            unpriced_models: Default::default(),
+            estimated_models: Default::default(),
         }
+    }
+
+    fn workspace_report() -> (SessionReport, String) {
+        let root = WorkspaceRoot::parse(Path::new("workspace")).unwrap();
+        let shown = root.to_string();
+        let mut report = report("claude-opus-4");
+        report.scope = ReportScope::Workspace { root };
+        (report, shown)
     }
 
     #[test]
@@ -281,7 +334,10 @@ mod tests {
     #[test]
     fn hostile_model_and_session_names_never_become_markup() {
         let mut hostile = report("<script>x</script>");
-        hostile.session_id = "<img src=x onerror=alert(1)>".to_string();
+        hostile.scope = ReportScope::Session {
+            id: "<img src=x onerror=alert(1)>".to_string(),
+            title: None,
+        };
 
         let html = render_session_report_html(&hostile, true);
 
@@ -330,5 +386,32 @@ mod tests {
         assert!(!html.contains("Cost"));
         assert!(!html.contains("class=\"bar\""));
         assert!(!html.contains("Most expensive requests"));
+    }
+
+    #[test]
+    fn workspace_reports_name_the_root_and_the_agent_of_each_row() {
+        let (report, root) = workspace_report();
+
+        let html = render_session_report_html(&report, true);
+
+        assert!(html.contains(&format!(
+            "<title>Workspace Usage Report - {}</title>",
+            escape_html(&root)
+        )));
+        assert!(html.contains("<th>Agent</th><th class=\"left\">Model</th>"));
+        assert!(html.contains("<td>Claude</td><td class=\"left\"><span class=\"model\">"));
+        assert!(html.contains("<td>Codex</td>"));
+        assert!(html.contains("<td>Total</td><td></td>"));
+        assert!(html.contains("<th class=\"left\">Agent</th><th class=\"left\">Model</th>"));
+        assert!(html.contains("title=\"Codex claude-sonnet-4\""));
+        assert!(!html.contains("Claude Code Session Report"));
+    }
+
+    #[test]
+    fn session_reports_have_no_agent_column() {
+        let html = render_session_report_html(&report("claude-opus-4"), true);
+
+        assert!(!html.contains("Agent"));
+        assert!(!html.contains("Codex"));
     }
 }

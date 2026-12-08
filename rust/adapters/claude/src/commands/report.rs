@@ -1,7 +1,11 @@
 use std::sync::Arc;
 
-use ccusage_adapter_common::session_report::{
-    SessionReport, html::write_session_report_html, print_session_report,
+use ccusage_adapter_common::{
+    session_report::{
+        AgentUsage, ReportScope, SessionReport, html::write_session_report_html,
+        print_session_report,
+    },
+    source::UsageSource,
 };
 use ccusage_core::{
     DEFAULT_RECENT_DAYS, MILLIS_PER_DAY, ReportWindow, Result, SessionAccumulator, TimestampMs,
@@ -272,10 +276,17 @@ fn run_session_id(
             .collect::<FxHashSet<_>>()
             .into_iter()
             .collect::<Vec<_>>();
-        let title = read_session_title(&session_ids);
-        let report =
-            SessionReport::build(id, title, &summary, &entries, !shared.no_cost, &timezone);
-        print_session_report(&report, &summary, shared)?;
+        let scope = ReportScope::Session {
+            id: id.to_string(),
+            title: read_session_title(&session_ids),
+        };
+        let usage = [AgentUsage {
+            agent: crate::SOURCE.label(),
+            summary: &summary,
+            entries,
+        }];
+        let report = SessionReport::build(scope, &usage, !shared.no_cost, &timezone);
+        print_session_report(&report, shared)?;
         if let Some(path) = &options.html {
             write_session_report_html(&report, !shared.no_cost, path)?;
             ccusage_core::errln!("Wrote HTML report to {}", path.display());
