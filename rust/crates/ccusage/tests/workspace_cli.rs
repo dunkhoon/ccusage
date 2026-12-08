@@ -594,6 +594,16 @@ fn opencode_workspace_total_matches_session_rows() {
             },
         ],
     );
+    insert_opencode_session_message(
+        &db,
+        "y-linked",
+        "session-y",
+        "2026-09-15T10:04:00Z",
+        &format!(
+            r#"{{"model":{{"id":"opus","providerID":"claude-agent"}},"content":[{{"type":"tool","native":{{"sessionID":"claude-transcript-removed"}}}}],"time":{{"created":{}}},"tokens":{{"input":999,"output":999}},"cost":9.0}}"#,
+            instant("2026-09-15T10:04:00Z").millis()
+        ),
+    );
     drop(db);
 
     let output = opencode_command(&fixture)
@@ -618,18 +628,21 @@ fn opencode_workspace_total_matches_session_rows() {
         .iter()
         .map(|row| row["totalCost"].as_f64().unwrap())
         .sum::<f64>();
+    let session_rows = Total {
+        tokens,
+        cost: format!("${cost:.2}"),
+        requests: 4,
+    };
+    let with_linked_turn = Total {
+        tokens: 110 + 220 + 330 + 1998,
+        cost: "$12.75".to_string(),
+        requests: 4,
+    };
+    assert_eq!(session_rows, with_linked_turn, "{rows}");
 
     let report = workspace_report_from(opencode_command(&fixture), &folders.root, &[]);
 
-    assert_eq!(
-        workspace_total(&report),
-        Total {
-            tokens,
-            cost: format!("${cost:.2}"),
-            requests: 3,
-        },
-        "{report}"
-    );
+    assert_eq!(workspace_total(&report), session_rows, "{report}");
     assert!(report.contains("OpenCode"), "{report}");
 }
 

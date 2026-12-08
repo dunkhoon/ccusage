@@ -5,10 +5,11 @@ use ccusage_adapter_common::{
     workspace::WorkspaceRoot,
 };
 use ccusage_core::Diagnostics;
-use ccusage_core::{LoadedEntry, Result, progress::UsageLoadAgent};
+use ccusage_core::{Result, progress::UsageLoadAgent};
 
 use crate::{
-    has_data, loader::load_entries_with_native_sessions_with_diagnostics, summarize_entries,
+    LinkedEntry, has_data, loader::load_entries_with_native_sessions_with_diagnostics,
+    summarize_entries,
 };
 
 pub struct OpenCode;
@@ -26,6 +27,14 @@ impl OpenCode {
             .run(UsageLoadAgent("OpenCode"), request.shared.json, || {
                 load_rows(request, |sessions| claims.receive(sessions))
             })
+    }
+
+    pub fn workspace_entries_with_native_sessions(
+        &self,
+        request: &LoadRequest<'_>,
+        root: &WorkspaceRoot,
+    ) -> Result<Vec<LinkedEntry>> {
+        load_workspace_entries(request, root)
     }
 }
 
@@ -49,20 +58,12 @@ impl UsageSource for OpenCode {
                 load_rows(request, |_| Ok(ClaudeCounted::nothing()))
             })
     }
-
-    fn workspace_entries(
-        &self,
-        request: &LoadRequest<'_>,
-        root: &WorkspaceRoot,
-    ) -> Option<Result<Vec<LoadedEntry>>> {
-        Some(load_workspace_entries(request, root))
-    }
 }
 
 fn load_workspace_entries(
     request: &LoadRequest<'_>,
     root: &WorkspaceRoot,
-) -> Result<Vec<LoadedEntry>> {
+) -> Result<Vec<LinkedEntry>> {
     let shared = request.shared;
     let diagnostics = Diagnostics::new("opencode");
     let directories = crate::paths::paths()?;

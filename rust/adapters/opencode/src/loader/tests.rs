@@ -2704,7 +2704,7 @@ fn workspace_entries_keep_only_sessions_under_the_root() {
     let mut message_ids = loaded
         .entries
         .iter()
-        .map(|entry| entry.message_id.clone().unwrap())
+        .map(|(entry, _)| entry.message_id.clone().unwrap())
         .collect::<Vec<_>>();
     message_ids.sort_unstable();
 
@@ -2762,7 +2762,7 @@ fn workspace_entries_include_subagent_sessions_under_the_root() {
     let message_ids = loaded
         .entries
         .iter()
-        .map(|entry| entry.message_id.as_deref().unwrap())
+        .map(|(entry, _)| entry.message_id.as_deref().unwrap())
         .collect::<Vec<_>>();
 
     assert_eq!(message_ids, ["subagent-message"]);
@@ -2808,7 +2808,7 @@ fn workspace_entries_drop_aggregate_fallback_outside_the_root() {
     let message_ids = loaded
         .entries
         .iter()
-        .map(|entry| entry.message_id.as_deref().unwrap())
+        .map(|(entry, _)| entry.message_id.as_deref().unwrap())
         .collect::<Vec<_>>();
 
     assert_eq!(message_ids, ["session:root-aggregate"]);
@@ -2866,7 +2866,7 @@ fn workspace_entries_load_every_matched_session_at_and_past_the_bound_variable_l
         let mut entries = loaded
             .entries
             .iter()
-            .map(|entry| {
+            .map(|(entry, _)| {
                 (
                     entry.message_id.as_deref().unwrap(),
                     entry.session_id.as_ref(),
@@ -2928,7 +2928,7 @@ fn workspace_entries_report_a_database_without_session_folders_as_unmatched() {
 }
 
 #[test]
-fn workspace_entries_leave_claude_agent_turns_to_claude() {
+fn workspace_entries_pair_claude_agent_turns_with_their_claude_session() {
     let fixture = fs_fixture!({});
     let db = fixture.path("opencode.db");
     let root = fixture.path("workspace");
@@ -2962,12 +2962,18 @@ fn workspace_entries_leave_claude_agent_turns_to_claude() {
             ..SharedArgs::default()
         },
     );
-    let message_ids = loaded
+    let mut linked = loaded
         .entries
         .iter()
-        .map(|entry| entry.message_id.as_deref().unwrap())
+        .map(|(entry, native_session)| {
+            (
+                entry.message_id.as_deref().unwrap(),
+                native_session.as_deref(),
+            )
+        })
         .collect::<Vec<_>>();
+    linked.sort_unstable();
 
-    assert_eq!(message_ids, ["plain"]);
+    assert_eq!(linked, [("agent", Some("claude-a")), ("plain", None)]);
     assert!(!loaded.unmatched);
 }

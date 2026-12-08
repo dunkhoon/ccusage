@@ -147,7 +147,7 @@ fn has_legacy_messages(opencode_dir: &Path, diagnostics: &Diagnostics) -> bool {
 }
 
 pub(super) struct WorkspaceEntries {
-    pub(super) entries: Vec<LoadedEntry>,
+    pub(super) entries: Vec<LinkedEntry>,
     pub(super) unmatched: bool,
 }
 
@@ -230,14 +230,10 @@ pub(super) fn load_workspace_entries(
             &mut collector,
         );
     }
-    // NOTE(2026-12-08, OpenCode 1.19.3): OpenCode's claude-agent provider records Claude turns that also exist in the Claude logs, and the Claude rows of the workspace report already come from the Claude adapter. Keeping only unlinked turns here leaves each linked turn to Claude instead of counting it twice.
-    let entries = collector
-        .finish()
-        .into_iter()
-        .filter(|(_, native_session)| native_session.is_none())
-        .map(|(entry, _)| entry)
-        .collect();
-    WorkspaceEntries { entries, unmatched }
+    WorkspaceEntries {
+        entries: collector.finish(),
+        unmatched,
+    }
 }
 
 struct DatabaseLoadContext<'a> {
