@@ -227,9 +227,14 @@ ccusage claude session --id abc123-session --report
 
 # Also write the report to a self-contained HTML file (replaces an existing file)
 ccusage claude session --id abc123-session --html report.html
+
+# Report every request recorded in a folder or below it, with an Agent column
+ccusage session --workspace ~/work/my-app --report
 ```
 
 `--report` prints the per-model cost share, cache read ratio, and top requests of one Claude Code session. `--html <path>` also writes the report to an HTML file and implies `--report`. See [Session Report](/guide/session-reports#session-report) and [HTML Report](/guide/session-reports#html-report).
+
+`--workspace <path>` on `ccusage session` builds the same report from every request recorded in that folder or below it, across sessions and agents. It needs `--report` or `--html` and cannot be combined with `--id`, `--json`, `--jq`, `--sections`, or `--by-agent`. Folders are compared as text, so `D:\Work\TR2` is not inside `D:\Work\TR`. See [Workspace Report](/guide/session-reports#workspace-report).
 
 ### Blocks Command
 

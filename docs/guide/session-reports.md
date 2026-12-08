@@ -118,7 +118,7 @@ The report has three parts:
 
 When the session has a name, the report prints it as `Session name:` above the tables, and the HTML report shows it under the title. The name is the one you set with `/rename` in Claude Code, or else the one Claude Code generated, and a later name replaces an earlier one. A session without a name prints no such line.
 
-`--no-cost` hides the cost and share columns and the table of most expensive requests, because that ranking is by cost. Terminals narrower than 120 columns, and `--compact`, get a layout with short model names and a single token column. `--breakdown` is accepted and has no further effect, because the report already lists every model. `--report` needs `--id` and cannot be combined with `--json` or `--jq`; use the JSON output for scripting. An unknown ID prints `No session found with ID` and exits with code 0, as it does without `--report`.
+`--no-cost` hides the cost and share columns and the table of most expensive requests, because that ranking is by cost. Terminals narrower than 120 columns, and `--compact`, get a layout with short model names and a single token column. `--breakdown` is accepted and has no further effect, because the report already lists every model. `--report` needs `--id`, or `--workspace` on `ccusage session`, and cannot be combined with `--json` or `--jq`; use the JSON output for scripting. An unknown ID prints `No session found with ID` and exits with code 0, as it does without `--report`.
 
 ### HTML Report
 
@@ -136,6 +136,59 @@ ccusage session --id session-abc123-def456 --report --html session-report.html
 The file has a model table with a bar for each cost share, the cache read ratio, and the top 5 requests. It uses inline CSS only. It has no scripts and makes no network requests, so you can open it from disk or send it as a single file. Model names, the session ID, and the path are escaped, so a model named `<script>x</script>` shows as plain text.
 
 `--no-cost` removes every cost and share figure from the file as well. ccusage replaces an existing file at `<path>` without asking, and does not create missing folders. If the write fails, for example because the folder does not exist, ccusage prints the report, then exits with code 1 and an error that names the path. An unknown session ID writes no file.
+
+### Workspace Report
+
+Add `--workspace <path>` to `ccusage session` to report every request recorded in that folder or below it, across all sessions, in one report. Use it when one session hands work to subagents and other agents in the same project folder:
+
+```bash
+ccusage session --workspace "D:\Work\TR" --report
+ccusage session --workspace . --html workspace-report.html
+```
+
+```text
+╭────────────────────────────────────────────╮
+│                                            │
+│    Workspace Usage Report - D:\Work\TR     │
+│                                            │
+╰────────────────────────────────────────────╯
+
+┌──────────┬──────────────────────────┬───────────┬───────────┬───────────────┬─────────────┬───────────────┬─────────────┬───────────────────┐
+│ Agent    │ Model                    │     Input │    Output │  Cache Create │  Cache Read │  Cache Read % │  Cost (USD) │        Cost Share │
+├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
+│ Claude   │ claude-opus-4-20250514   │       110 │        21 │           300 │       2,100 │         83.7% │       $5.25 │  ████████░░ 76.6% │
+├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
+│ Claude   │ claude-sonnet-4-20250514 │        70 │        13 │           100 │         600 │         77.9% │       $1.60 │  ██░░░░░░░░ 23.4% │
+├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
+│ Total    │                          │       180 │        34 │           400 │       2,700 │         82.3% │       $6.85 │            100.0% │
+└──────────┴──────────────────────────┴───────────┴───────────┴───────────────┴─────────────┴───────────────┴─────────────┴───────────────────┘
+
+Cache read ratio: 82.3% overall (read / (input + create + read))
+Workspace total: 3,314 tokens, $6.85, 5 requests
+
+Most expensive requests (top 5)
+┌──────────┬─────────────────────┬──────────┬──────────────────────────┬───────────────┬─────────────┐
+│ Rank     │ Time                │ Agent    │ Model                    │  Total Tokens │  Cost (USD) │
+├──────────┼─────────────────────┼──────────┼──────────────────────────┼───────────────┼─────────────┤
+│ 1        │ 2026-09-15 12:00:00 │ Claude   │ claude-opus-4-20250514   │         1,572 │       $3.25 │
+├──────────┼─────────────────────┼──────────┼──────────────────────────┼───────────────┼─────────────┤
+│ 2        │ 2026-09-15 14:00:00 │ Claude   │ claude-opus-4-20250514   │           959 │       $2.00 │
+├──────────┼─────────────────────┼──────────┼──────────────────────────┼───────────────┼─────────────┤
+│ 3        │ 2026-09-15 12:05:00 │ Claude   │ claude-sonnet-4-20250514 │           548 │       $0.75 │
+├──────────┼─────────────────────┼──────────┼──────────────────────────┼───────────────┼─────────────┤
+│ 4        │ 2026-09-15 12:02:00 │ Claude   │ claude-sonnet-4-20250514 │           223 │       $0.60 │
+├──────────┼─────────────────────┼──────────┼──────────────────────────┼───────────────┼─────────────┤
+│ 5        │ 2026-09-15 14:03:00 │ Claude   │ claude-sonnet-4-20250514 │            12 │       $0.25 │
+└──────────┴─────────────────────┴──────────┴──────────────────────────┴───────────────┴─────────────┘
+```
+
+The layout is the session report's, with three changes. The model table and the top 5 table start with an Agent column, the total line reads `Workspace total:`, and there is no session name line. Model rows are grouped by agent, and the shares are taken from the cost of the whole workspace. The HTML report follows the same rules.
+
+**Which folders match.** ccusage compares folder paths as text. A relative root such as `.` is made absolute against the current folder. `\` and `/` count as the same separator, trailing separators are ignored, and letter case is ignored on Windows only. A folder matches when it equals the root or continues it after a separator, so `D:\Work\TR\Client` is inside `D:\Work\TR` and `D:\Work\TR2` is not. ccusage does not read the file system or resolve symlinks, so a root reached through a symlink or a junction matches only the folders recorded under that same spelling.
+
+**Which agents are included.** The report includes Claude Code. Other agents are left out. Claude Code writes the working folder (`cwd`) on every transcript line, so ccusage matches each request on its own. A session that moves between folders adds only its requests made under the root, and a subagent transcript counts when its lines record a folder under the root. A line without `cwd` never matches. A folder recorded in MSYS form such as `/d/Work/TR` does not match the root `D:\Work\TR`.
+
+`--workspace` needs `--report` or `--html`, and it exists only on `ccusage session`. It cannot be combined with `--id`, `--json`, `--jq`, `--sections`, or `--by-agent`. Each of these combinations exits with code 2 and its own message. `--since`, `--until`, `--timezone`, `--mode`, `--no-cost`, `--compact`, and `--project` work as they do in the session report, and `--since` and `--until` cut individual requests, not whole sessions. A model without a price, such as a self-hosted model, shows `$0.00` and is named in the missing-pricing warning, so compare such models by tokens. When no request matches, ccusage prints `No usage found under <root>` on stderr, writes no HTML file, and exits with code 0.
 
 ## Example Output
 
