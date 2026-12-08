@@ -2721,6 +2721,54 @@ fn workspace_entries_keep_only_sessions_under_the_root() {
 }
 
 #[test]
+fn workspace_entries_include_subagent_sessions_under_the_root() {
+    let fixture = fs_fixture!({});
+    let db = fixture.path("opencode.db");
+    let root = fixture.path("workspace");
+    let connection = sqlite::open(&db).unwrap();
+    connection
+        .execute("CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT)")
+        .unwrap();
+    let mut statement = connection
+        .prepare("INSERT INTO session (id, parent_id, directory) VALUES (?1, ?2, ?3)")
+        .unwrap();
+    for (id, parent, directory) in [
+        ("parent-session", None, fixture.path("outside")),
+        ("subagent-session", Some("parent-session"), root.clone()),
+    ] {
+        statement.reset().unwrap();
+        statement.bind((1, id)).unwrap();
+        statement.bind((2, parent)).unwrap();
+        statement.bind((3, directory.to_str().unwrap())).unwrap();
+        statement.next().unwrap();
+    }
+    drop(statement);
+    drop(connection);
+    create_db_message(
+        &db,
+        "subagent-message",
+        "subagent-session",
+        NOON_UTC_2026_01_01,
+    );
+    let loaded = load_workspace(
+        fixture.root(),
+        &root,
+        &SharedArgs {
+            mode: CostMode::Display,
+            timezone: Some(ccusage_core::cli::ReportTimezone::UTC),
+            ..SharedArgs::default()
+        },
+    );
+    let message_ids = loaded
+        .entries
+        .iter()
+        .map(|entry| entry.message_id.as_deref().unwrap())
+        .collect::<Vec<_>>();
+
+    assert_eq!(message_ids, ["subagent-message"]);
+}
+
+#[test]
 fn workspace_entries_drop_aggregate_fallback_outside_the_root() {
     let fixture = fs_fixture!({});
     let db = fixture.path("opencode.db");
