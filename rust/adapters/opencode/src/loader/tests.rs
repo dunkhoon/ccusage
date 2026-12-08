@@ -2634,6 +2634,28 @@ fn insert_db_session_directory(path: &Path, id: &str, directory: &Path) {
     statement.next().unwrap();
 }
 
+fn create_db_session_directory_aggregate_table(path: &Path) {
+    sqlite::open(path)
+        .unwrap()
+        .execute(
+            "CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, time_created INTEGER, \
+             cost REAL, tokens_input INTEGER, tokens_output INTEGER, tokens_cache_read INTEGER, \
+             tokens_cache_write INTEGER, tokens_reasoning INTEGER, model TEXT)",
+        )
+        .unwrap();
+}
+
+fn set_db_session_directory(path: &Path, id: &str, directory: &Path) {
+    let directory = directory.to_string_lossy().into_owned();
+    let db = sqlite::open(path).unwrap();
+    let mut statement = db
+        .prepare("UPDATE session SET directory = ?1 WHERE id = ?2")
+        .unwrap();
+    statement.bind((1, directory.as_str())).unwrap();
+    statement.bind((2, id)).unwrap();
+    statement.next().unwrap();
+}
+
 fn load_workspace(directory: &Path, root: &Path, shared: &SharedArgs) -> super::WorkspaceEntries {
     super::load_workspace_entries(
         &[directory.to_path_buf()],
@@ -2696,6 +2718,52 @@ fn workspace_entries_keep_only_sessions_under_the_root() {
         ]
     );
     assert!(!loaded.unmatched);
+}
+
+#[test]
+fn workspace_entries_drop_aggregate_fallback_outside_the_root() {
+    let fixture = fs_fixture!({});
+    let db = fixture.path("opencode.db");
+    let root = fixture.path("workspace");
+    create_db_session_directory_aggregate_table(&db);
+    create_db_session_message_table(&db, true);
+    for (id, directory) in [
+        ("root-aggregate", root.clone()),
+        ("sibling-aggregate", fixture.path("workspace2")),
+    ] {
+        insert_db_session_aggregate(
+            &db,
+            "session",
+            &SessionAggregateFixture {
+                session_id: id,
+                time_created: NOON_UTC_2026_01_01_MS,
+                model: r#"{"id":"gpt-test","providerID":"openai"}"#,
+                cost: 0.5,
+                input_tokens: 100,
+                output_tokens: 10,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                reasoning_tokens: 0,
+            },
+        );
+        set_db_session_directory(&db, id, &directory);
+    }
+    let loaded = load_workspace(
+        fixture.root(),
+        &root,
+        &SharedArgs {
+            mode: CostMode::Display,
+            timezone: Some(ccusage_core::cli::ReportTimezone::UTC),
+            ..SharedArgs::default()
+        },
+    );
+    let message_ids = loaded
+        .entries
+        .iter()
+        .map(|entry| entry.message_id.as_deref().unwrap())
+        .collect::<Vec<_>>();
+
+    assert_eq!(message_ids, ["session:root-aggregate"]);
 }
 
 #[test]
