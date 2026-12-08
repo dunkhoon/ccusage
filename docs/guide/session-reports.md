@@ -139,7 +139,7 @@ The file has a model table with a bar for each cost share, the cache read ratio,
 
 ### Workspace Report
 
-Add `--workspace <path>` to `ccusage session` to report every request recorded in that folder or below it, across all sessions, in one report. Use it when one session hands work to subagents and other agents in the same project folder:
+Add `--workspace <path>` to `ccusage session` to report every request recorded in that folder or below it, across all sessions, in one report. Use it when one session hands work to subagents that run in the same project folder:
 
 ```bash
 ccusage session --workspace "D:\Work\TR" --report
@@ -182,7 +182,7 @@ Most expensive requests (top 5)
 └──────────┴─────────────────────┴──────────┴──────────────────────────┴───────────────┴─────────────┘
 ```
 
-The layout is the session report's, with three changes. The model table and the top 5 table start with an Agent column, the total line reads `Workspace total:`, and there is no session name line. Model rows are grouped by agent, and the shares are taken from the cost of the whole workspace. The HTML report follows the same rules.
+The layout is the session report's, with four changes. The model table and the top 5 table start with an Agent column, the model table's `Total` label moves into that column, the total line reads `Workspace total:`, and there is no session name line. Model rows are grouped by agent, and the shares are taken from the cost of the whole workspace. The HTML report follows the same rules.
 
 **Which folders match.** ccusage compares folder paths as text. A relative root such as `.` is made absolute against the current folder, and `.` and `..` in the root are resolved as text, so `../app` names the `app` folder next to the current one. `\` and `/` count as the same separator, trailing separators are ignored, and letter case is ignored on Windows only. A folder matches when it equals the root or continues it after a separator, so `D:\Work\TR\Client` is inside `D:\Work\TR` and `D:\Work\TR2` is not. ccusage does not read the file system or resolve symlinks, so a root reached through a symlink or a junction matches only the folders recorded under that same spelling.
 

@@ -234,7 +234,7 @@ ccusage session --workspace ~/work/my-app --report
 
 `--report` prints the per-model cost share, cache read ratio, and top requests of one Claude Code session. `--html <path>` also writes the report to an HTML file and implies `--report`. See [Session Report](/guide/session-reports#session-report) and [HTML Report](/guide/session-reports#html-report).
 
-`--workspace <path>` on `ccusage session` builds the same report from every request recorded in that folder or below it, across sessions and agents. It needs `--report` or `--html` and cannot be combined with `--id`, `--json`, `--jq`, `--sections`, or `--by-agent`. Folders are compared as text, so `D:\Work\TR2` is not inside `D:\Work\TR`. See [Workspace Report](/guide/session-reports#workspace-report).
+`--workspace <path>` on `ccusage session` builds the same report, with an Agent column, from every request recorded in that folder or below it, across sessions. It needs `--report` or `--html` and cannot be combined with `--id`, `--json`, `--jq`, `--sections`, or `--by-agent`. Folders are compared as text, so `D:\Work\TR2` is not inside `D:\Work\TR`. See [Workspace Report](/guide/session-reports#workspace-report) for the agents it includes.
 
 ### Blocks Command
 
