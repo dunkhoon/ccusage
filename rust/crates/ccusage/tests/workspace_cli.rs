@@ -1,8 +1,8 @@
 #![cfg(test)]
 
-use std::process::Output;
+use std::process::{Command, Output};
 
-use ccusage_test_support::Fixture;
+use ccusage_test_support::{Fixture, instant};
 
 mod support;
 
@@ -95,7 +95,7 @@ fn write_session(fixture: &Fixture, path: &str, requests: &[Request<'_>]) {
     fixture.write_file(path, lines.join("\n"));
 }
 
-fn command(fixture: &Fixture) -> std::process::Command {
+fn command(fixture: &Fixture) -> Command {
     let mut command = support::hermetic_command(fixture.root());
     command
         .env("CLAUDE_CONFIG_DIR", fixture.root())
@@ -103,8 +103,14 @@ fn command(fixture: &Fixture) -> std::process::Command {
     command
 }
 
-fn workspace_output(fixture: &Fixture, root: &str, extra: &[&str]) -> Output {
-    command(fixture)
+fn opencode_command(fixture: &Fixture) -> Command {
+    let mut command = command(fixture);
+    command.env("OPENCODE_DATA_DIR", fixture.path("opencode"));
+    command
+}
+
+fn workspace_output_from(mut command: Command, root: &str, extra: &[&str]) -> Output {
+    command
         .args(["session", "--workspace", root])
         .args(["--mode", "display", "--offline", "--timezone", "UTC"])
         .args(extra)
@@ -112,14 +118,104 @@ fn workspace_output(fixture: &Fixture, root: &str, extra: &[&str]) -> Output {
         .unwrap()
 }
 
-fn workspace_report(fixture: &Fixture, root: &str, extra: &[&str]) -> String {
-    let output = workspace_output(fixture, root, &[&["--report"], extra].concat());
+fn workspace_output(fixture: &Fixture, root: &str, extra: &[&str]) -> Output {
+    workspace_output_from(command(fixture), root, extra)
+}
+
+fn workspace_report_from(command: Command, root: &str, extra: &[&str]) -> String {
+    let output = workspace_output_from(command, root, &[&["--report"], extra].concat());
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).unwrap()
+}
+
+fn workspace_report(fixture: &Fixture, root: &str, extra: &[&str]) -> String {
+    workspace_report_from(command(fixture), root, extra)
+}
+
+fn opencode_database(fixture: &Fixture, sessions: &[(&str, &str)]) -> sqlite::Connection {
+    fixture.create_dir_all("projects");
+    let directory = fixture.create_dir_all("opencode");
+    let db = sqlite::open(directory.join("opencode.db")).unwrap();
+    db.execute("CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT)")
+        .unwrap();
+    for (id, directory) in sessions {
+        let mut statement = db
+            .prepare("INSERT INTO session (id, directory) VALUES (?1, ?2)")
+            .unwrap();
+        statement.bind((1, *id)).unwrap();
+        statement.bind((2, *directory)).unwrap();
+        statement.next().unwrap();
+    }
+    db
+}
+
+struct OpenCodeMessage<'a> {
+    id: &'a str,
+    session: &'a str,
+    timestamp: &'a str,
+    model: &'a str,
+    cost: f64,
+    tokens: [u64; 2],
+}
+
+fn insert_opencode_messages(db: &sqlite::Connection, messages: &[OpenCodeMessage<'_>]) {
+    db.execute(
+        "CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, \
+         time_created INTEGER NOT NULL DEFAULT 0, data TEXT)",
+    )
+    .unwrap();
+    for message in messages {
+        let created = instant(message.timestamp).millis();
+        let [input, output] = message.tokens;
+        let data = serde_json::json!({
+            "providerID": "anthropic",
+            "modelID": message.model,
+            "time": { "created": created },
+            "tokens": { "input": input, "output": output },
+            "cost": message.cost,
+        })
+        .to_string();
+        let mut statement = db
+            .prepare(
+                "INSERT INTO message (id, session_id, time_created, data) \
+                 VALUES (?1, ?2, ?3, ?4)",
+            )
+            .unwrap();
+        statement.bind((1, message.id)).unwrap();
+        statement.bind((2, message.session)).unwrap();
+        statement.bind((3, created)).unwrap();
+        statement.bind((4, data.as_str())).unwrap();
+        statement.next().unwrap();
+    }
+}
+
+fn insert_opencode_session_message(
+    db: &sqlite::Connection,
+    id: &str,
+    session: &str,
+    timestamp: &str,
+    data: &str,
+) {
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS session_message (id TEXT PRIMARY KEY, session_id TEXT, \
+         type TEXT, seq INTEGER NOT NULL DEFAULT 0, time_created INTEGER, data TEXT)",
+    )
+    .unwrap();
+    let mut statement = db
+        .prepare(
+            "INSERT INTO session_message (id, session_id, type, time_created, data) \
+             VALUES (?1, ?2, 'assistant', ?3, ?4)",
+        )
+        .unwrap();
+    statement.bind((1, id)).unwrap();
+    statement.bind((2, session)).unwrap();
+    statement.bind((3, instant(timestamp).millis())).unwrap();
+    statement.bind((4, data)).unwrap();
+    statement.next().unwrap();
 }
 
 fn report_without_temporary_root(report: &str) -> &str {
@@ -446,5 +542,336 @@ fn claude_workspace_total_matches_session_rows() {
             requests: 4,
         },
         "{report}"
+    );
+}
+
+#[test]
+fn opencode_workspace_total_matches_session_rows() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    let db = opencode_database(
+        &fixture,
+        &[
+            ("session-x", &folders.root),
+            ("session-y", &folders.subfolder),
+            ("session-z", &folders.sibling),
+        ],
+    );
+    insert_opencode_messages(
+        &db,
+        &[
+            OpenCodeMessage {
+                id: "x-1",
+                session: "session-x",
+                timestamp: "2026-09-15T10:00:00Z",
+                model: SONNET,
+                cost: 0.5,
+                tokens: [100, 10],
+            },
+            OpenCodeMessage {
+                id: "x-2",
+                session: "session-x",
+                timestamp: "2026-09-15T10:01:00Z",
+                model: SONNET,
+                cost: 1.25,
+                tokens: [200, 20],
+            },
+            OpenCodeMessage {
+                id: "y-1",
+                session: "session-y",
+                timestamp: "2026-09-15T10:02:00Z",
+                model: OPUS,
+                cost: 2.0,
+                tokens: [300, 30],
+            },
+            OpenCodeMessage {
+                id: "z-1",
+                session: "session-z",
+                timestamp: "2026-09-15T10:03:00Z",
+                model: OPUS,
+                cost: 9.0,
+                tokens: [900, 90],
+            },
+        ],
+    );
+    insert_opencode_session_message(
+        &db,
+        "y-linked",
+        "session-y",
+        "2026-09-15T10:04:00Z",
+        &format!(
+            r#"{{"model":{{"id":"opus","providerID":"claude-agent"}},"content":[{{"type":"tool","native":{{"sessionID":"claude-transcript-removed"}}}}],"time":{{"created":{}}},"tokens":{{"input":999,"output":999}},"cost":9.0}}"#,
+            instant("2026-09-15T10:04:00Z").millis()
+        ),
+    );
+    drop(db);
+
+    let output = opencode_command(&fixture)
+        .args(["opencode", "session", "--json"])
+        .args(["--mode", "display", "--offline", "--timezone", "UTC"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let rows: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let under_root = rows["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| matches!(row["sessionId"].as_str(), Some("session-x" | "session-y")))
+        .collect::<Vec<_>>();
+    assert_eq!(under_root.len(), 2, "{rows}");
+    let tokens = under_root
+        .iter()
+        .map(|row| row["totalTokens"].as_u64().unwrap())
+        .sum::<u64>();
+    let cost = under_root
+        .iter()
+        .map(|row| row["totalCost"].as_f64().unwrap())
+        .sum::<f64>();
+    let session_rows = Total {
+        tokens,
+        cost: format!("${cost:.2}"),
+        requests: 4,
+    };
+    let with_linked_turn = Total {
+        tokens: 110 + 220 + 330 + 1998,
+        cost: "$12.75".to_string(),
+        requests: 4,
+    };
+    assert_eq!(session_rows, with_linked_turn, "{rows}");
+
+    let report = workspace_report_from(opencode_command(&fixture), &folders.root, &[]);
+
+    assert_eq!(workspace_total(&report), session_rows, "{report}");
+    assert!(report.contains("OpenCode"), "{report}");
+}
+
+fn write_claude_and_opencode_reasoning_turns(fixture: &Fixture, folders: &Folders) {
+    write_session(
+        fixture,
+        "projects/project-a/claude-session.jsonl",
+        &[Request::new(
+            "claude-session",
+            "claude-turn",
+            OPUS,
+            2.5,
+            [100, 20],
+            Some(&folders.root),
+        )],
+    );
+    let db = opencode_database(fixture, &[("opencode-session", &folders.subfolder)]);
+    insert_opencode_session_message(
+        &db,
+        "reasoning",
+        "opencode-session",
+        "2026-09-15T10:05:00Z",
+        &format!(
+            r#"{{"model":{{"id":"AquaLLM","providerID":"aquallm"}},"time":{{"created":{}}},"tokens":{{"input":300,"output":40,"reasoning":25,"cache":{{"read":1200,"write":60}}}},"cost":0.5}}"#,
+            instant("2026-09-15T10:05:00Z").millis()
+        ),
+    );
+}
+
+#[test]
+fn workspace_report_total_tokens_include_opencode_reasoning_tokens() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    write_claude_and_opencode_reasoning_turns(&fixture, &folders);
+
+    let report = workspace_report_from(opencode_command(&fixture), &folders.root, &[]);
+
+    let opencode_row = report
+        .lines()
+        .map(|line| line.split('\u{2502}').map(str::trim).collect::<Vec<_>>())
+        .find(|cells| cells.get(1) == Some(&"OpenCode"))
+        .unwrap_or_else(|| panic!("no OpenCode row in {report}"));
+    assert_eq!(
+        opencode_row[2..8],
+        ["AquaLLM", "300", "40", "60", "1,200", "1,625"],
+        "{report}"
+    );
+    assert_eq!(
+        workspace_total(&report),
+        Total {
+            tokens: 120 + 1625,
+            cost: "$3.00".to_string(),
+            requests: 2,
+        },
+        "{report}"
+    );
+    insta::assert_snapshot!(report_without_temporary_root(&report));
+}
+
+#[test]
+fn workspace_report_html_total_tokens_include_opencode_reasoning_tokens() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    write_claude_and_opencode_reasoning_turns(&fixture, &folders);
+    let path = fixture.path("w.html");
+
+    let output = workspace_output_from(
+        opencode_command(&fixture),
+        &folders.root,
+        &["--html", path.to_str().unwrap()],
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    let html = std::fs::read_to_string(&path).unwrap();
+    for needle in [
+        "<th>Cache read</th><th>Total tokens</th><th>Cache read %</th>",
+        "<td>OpenCode</td>",
+        "<td>300</td><td>40</td><td>60</td><td>1,200</td><td>1,625</td>",
+        "<td>100</td><td>20</td><td>0</td><td>0</td><td>120</td>",
+    ] {
+        assert!(html.contains(needle), "{needle} is missing from {html}");
+    }
+}
+
+#[test]
+fn workspace_report_counts_a_claude_agent_turn_once() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    write_session(
+        &fixture,
+        "projects/project-a/claude-session.jsonl",
+        &[Request::new(
+            "claude-session",
+            "claude-turn",
+            OPUS,
+            2.0,
+            [100, 20],
+            Some(&folders.root),
+        )],
+    );
+    let db = opencode_database(
+        &fixture,
+        &[
+            ("claude-agent-session", &folders.root),
+            ("opencode-session", &folders.root),
+        ],
+    );
+    let created = instant("2026-09-15T10:00:00Z").millis();
+    insert_opencode_session_message(
+        &db,
+        "linked",
+        "claude-agent-session",
+        "2026-09-15T10:00:00Z",
+        &format!(
+            r#"{{"model":{{"id":"opus","providerID":"claude-agent"}},"content":[{{"type":"tool","native":{{"sessionID":"claude-session"}}}}],"time":{{"created":{created}}},"tokens":{{"input":999,"output":999}},"cost":9.0}}"#
+        ),
+    );
+    insert_opencode_session_message(
+        &db,
+        "plain",
+        "opencode-session",
+        "2026-09-15T10:01:00Z",
+        &format!(
+            r#"{{"model":{{"id":"claude-sonnet-4-20250514","providerID":"anthropic"}},"time":{{"created":{}}},"tokens":{{"input":10,"output":2}},"cost":0.5}}"#,
+            instant("2026-09-15T10:01:00Z").millis()
+        ),
+    );
+    drop(db);
+
+    let report = workspace_report_from(opencode_command(&fixture), &folders.root, &[]);
+
+    assert_eq!(
+        workspace_total(&report),
+        Total {
+            tokens: 132,
+            cost: "$2.50".to_string(),
+            requests: 2,
+        },
+        "{report}"
+    );
+    assert!(report.contains("Claude"), "{report}");
+    assert!(report.contains("OpenCode"), "{report}");
+}
+
+#[test]
+fn workspace_report_notes_legacy_opencode_storage() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    fixture.create_dir_all("projects");
+    fixture.write_file(
+        "opencode/storage/message/session-a/msg-1.json",
+        r#"{"id":"msg-1","sessionID":"session-a","providerID":"anthropic","modelID":"claude-sonnet-4-20250514","time":{"created":1767312000000},"tokens":{"input":1,"output":1}}"#,
+    );
+
+    let output = workspace_output_from(opencode_command(&fixture), &folders.root, &["--report"]);
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("No usage found under"), "{stderr}");
+    assert_eq!(
+        stderr
+            .matches("OpenCode data without a session folder cannot be matched")
+            .count(),
+        1,
+        "{stderr}"
+    );
+}
+
+#[test]
+fn workspace_report_notes_legacy_opencode_storage_beside_a_database() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    let db = opencode_database(&fixture, &[("session-x", &folders.root)]);
+    insert_opencode_messages(
+        &db,
+        &[OpenCodeMessage {
+            id: "x-1",
+            session: "session-x",
+            timestamp: "2026-09-15T10:00:00Z",
+            model: SONNET,
+            cost: 0.5,
+            tokens: [100, 10],
+        }],
+    );
+    drop(db);
+    fixture.write_file(
+        "opencode/storage/message/session-a/msg-1.json",
+        r#"{"id":"msg-1","sessionID":"session-a","providerID":"anthropic","modelID":"claude-sonnet-4-20250514","time":{"created":1767312000000},"tokens":{"input":1,"output":1}}"#,
+    );
+
+    let output = workspace_output_from(opencode_command(&fixture), &folders.root, &["--report"]);
+
+    assert!(output.status.success(), "{output:?}");
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        workspace_total(&report),
+        Total {
+            tokens: 110,
+            cost: "$0.50".to_string(),
+            requests: 1,
+        },
+        "{report}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stderr
+            .matches("OpenCode data without a session folder cannot be matched")
+            .count(),
+        1,
+        "{stderr}"
+    );
+}
+
+#[test]
+fn workspace_report_does_not_note_an_empty_opencode_database() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    fixture.create_dir_all("projects");
+    fixture.write_file("opencode/opencode.db", "");
+
+    let output = workspace_output_from(opencode_command(&fixture), &folders.root, &["--report"]);
+
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("No usage found under"), "{stderr}");
+    assert!(
+        !stderr.contains("OpenCode data without a session folder"),
+        "{stderr}"
     );
 }

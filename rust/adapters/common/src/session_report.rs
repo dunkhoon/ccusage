@@ -15,7 +15,7 @@ pub mod html;
 
 const TOP_REQUEST_LIMIT: usize = 5;
 const SHARE_BAR_WIDTH: u32 = 10;
-const COMPACT_WIDTH_THRESHOLD: usize = 120;
+const COMPACT_WIDTH_THRESHOLD: usize = 140;
 const PERMILLE: u32 = 1000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -371,9 +371,10 @@ fn print_model_table(report: &SessionReport, shared: &SharedArgs, compact: bool)
             "Output",
             "Cache Create",
             "Cache Read",
+            "Total Tokens",
             "Cache Read %",
         ]);
-        kinds.extend([ColumnKind::Numeric; 5]);
+        kinds.extend([ColumnKind::Numeric; 6]);
     }
     if !shared.no_cost {
         headers.extend(["Cost (USD)", "Cost Share"]);
@@ -394,6 +395,7 @@ fn print_model_table(report: &SessionReport, shared: &SharedArgs, compact: bool)
                 format_number(tokens.output),
                 format_number(tokens.cache_creation),
                 format_number(tokens.cache_read),
+                format_number(tokens.total),
                 format_ratio(tokens.cache_read_ratio()),
             ]
         }

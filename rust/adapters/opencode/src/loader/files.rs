@@ -40,6 +40,7 @@ pub(super) fn load_directories(
                     shared,
                     window,
                     diagnostics,
+                    sessions: None,
                 },
                 allow_aggregate_fallback,
                 &mut collector,

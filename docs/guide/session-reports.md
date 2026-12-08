@@ -81,15 +81,15 @@ ccusage session --id session-abc123-def456 --report
 │                                            │
 ╰────────────────────────────────────────────╯
 
-┌──────────────────────────┬───────────┬───────────┬───────────────┬─────────────┬───────────────┬─────────────┬───────────────────┐
-│ Model                    │     Input │    Output │  Cache Create │  Cache Read │  Cache Read % │  Cost (USD) │        Cost Share │
-├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
-│ claude-opus-4-20250514   │       140 │        25 │           500 │       2,200 │         77.5% │       $6.75 │  ████████░░ 79.9% │
-├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
-│ claude-sonnet-4-20250514 │        75 │        14 │           100 │         650 │         78.8% │       $1.70 │  ██░░░░░░░░ 20.1% │
-├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
-│ Total                    │       215 │        39 │           600 │       2,850 │         77.8% │       $8.45 │            100.0% │
-└──────────────────────────┴───────────┴───────────┴───────────────┴─────────────┴───────────────┴─────────────┴───────────────────┘
+┌──────────────────────────┬───────────┬───────────┬───────────────┬─────────────┬───────────────┬───────────────┬─────────────┬───────────────────┐
+│ Model                    │     Input │    Output │  Cache Create │  Cache Read │  Total Tokens │  Cache Read % │  Cost (USD) │        Cost Share │
+├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼───────────────┼─────────────┼───────────────────┤
+│ claude-opus-4-20250514   │       140 │        25 │           500 │       2,200 │         2,865 │         77.5% │       $6.75 │  ████████░░ 79.9% │
+├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼───────────────┼─────────────┼───────────────────┤
+│ claude-sonnet-4-20250514 │        75 │        14 │           100 │         650 │           839 │         78.8% │       $1.70 │  ██░░░░░░░░ 20.1% │
+├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼───────────────┼─────────────┼───────────────────┤
+│ Total                    │       215 │        39 │           600 │       2,850 │         3,704 │         77.8% │       $8.45 │            100.0% │
+└──────────────────────────┴───────────┴───────────┴───────────────┴─────────────┴───────────────┴───────────────┴─────────────┴───────────────────┘
 
 Cache read ratio: 77.8% overall (read / (input + create + read))
 Session total: 3,704 tokens, $8.45, 7 requests
@@ -118,7 +118,7 @@ The report has three parts:
 
 When the session has a name, the report prints it as `Session name:` above the tables, and the HTML report shows it under the title. The name is the one you set with `/rename` in Claude Code, or else the one Claude Code generated, and a later name replaces an earlier one. A session without a name prints no such line.
 
-`--no-cost` hides the cost and share columns and the table of most expensive requests, because that ranking is by cost. Terminals narrower than 120 columns, and `--compact`, get a layout with short model names and a single token column. `--breakdown` is accepted and has no further effect, because the report already lists every model. `--report` needs `--id`, or `--workspace` on `ccusage session`, and cannot be combined with `--json` or `--jq`; use the JSON output for scripting. An unknown ID prints `No session found with ID` and exits with code 0, as it does without `--report`.
+`--no-cost` hides the cost and share columns and the table of most expensive requests, because that ranking is by cost. Terminals narrower than 140 columns, and `--compact`, get a layout with short model names and a single token column. `--breakdown` is accepted and has no further effect, because the report already lists every model. `--report` needs `--id`, or `--workspace` on `ccusage session`, and cannot be combined with `--json` or `--jq`; use the JSON output for scripting. An unknown ID prints `No session found with ID` and exits with code 0, as it does without `--report`.
 
 ### HTML Report
 
@@ -153,15 +153,15 @@ ccusage session --workspace . --html workspace-report.html
 │                                            │
 ╰────────────────────────────────────────────╯
 
-┌──────────┬──────────────────────────┬───────────┬───────────┬───────────────┬─────────────┬───────────────┬─────────────┬───────────────────┐
-│ Agent    │ Model                    │     Input │    Output │  Cache Create │  Cache Read │  Cache Read % │  Cost (USD) │        Cost Share │
-├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
-│ Claude   │ claude-opus-4-20250514   │       110 │        21 │           300 │       2,100 │         83.7% │       $5.25 │  ████████░░ 76.6% │
-├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
-│ Claude   │ claude-sonnet-4-20250514 │        70 │        13 │           100 │         600 │         77.9% │       $1.60 │  ██░░░░░░░░ 23.4% │
-├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
-│ Total    │                          │       180 │        34 │           400 │       2,700 │         82.3% │       $6.85 │            100.0% │
-└──────────┴──────────────────────────┴───────────┴───────────┴───────────────┴─────────────┴───────────────┴─────────────┴───────────────────┘
+┌──────────┬──────────────────────────┬───────────┬───────────┬───────────────┬─────────────┬───────────────┬───────────────┬─────────────┬───────────────────┐
+│ Agent    │ Model                    │     Input │    Output │  Cache Create │  Cache Read │  Total Tokens │  Cache Read % │  Cost (USD) │        Cost Share │
+├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼───────────────┼─────────────┼───────────────────┤
+│ Claude   │ claude-opus-4-20250514   │       110 │        21 │           300 │       2,100 │         2,531 │         83.7% │       $5.25 │  ████████░░ 76.6% │
+├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼───────────────┼─────────────┼───────────────────┤
+│ Claude   │ claude-sonnet-4-20250514 │        70 │        13 │           100 │         600 │           783 │         77.9% │       $1.60 │  ██░░░░░░░░ 23.4% │
+├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼───────────────┼─────────────┼───────────────────┤
+│ Total    │                          │       180 │        34 │           400 │       2,700 │         3,314 │         82.3% │       $6.85 │            100.0% │
+└──────────┴──────────────────────────┴───────────┴───────────┴───────────────┴─────────────┴───────────────┴───────────────┴─────────────┴───────────────────┘
 
 Cache read ratio: 82.3% overall (read / (input + create + read))
 Workspace total: 3,314 tokens, $6.85, 5 requests
@@ -186,7 +186,9 @@ The layout is the session report's, with four changes. The model table and the t
 
 **Which folders match.** ccusage compares folder paths as text. A relative root such as `.` is made absolute against the current folder, and `.` and `..` in the root are resolved as text, so `../app` names the `app` folder next to the current one. `\` and `/` count as the same separator, trailing separators are ignored, and letter case is ignored on Windows only. A folder matches when it equals the root or continues it after a separator, so `D:\Work\TR\Client` is inside `D:\Work\TR` and `D:\Work\TR2` is not. ccusage does not read the file system or resolve symlinks, so a root reached through a symlink or a junction matches only the folders recorded under that same spelling. A request recorded in more than one transcript, as after a resumed session, counts once, as in every other report, and matches by the folder of the copy that ccusage keeps.
 
-**Which agents are included.** The report includes Claude Code. Other agents are left out. Claude Code writes the working folder (`cwd`) on every transcript line, so ccusage matches each request on its own. A session that moves between folders adds only its requests made under the root, and a subagent transcript counts when its lines record a folder under the root. A line without `cwd` never matches. A folder recorded in MSYS form such as `/d/Work/TR` does not match the root `D:\Work\TR`.
+**Which agents are included.** The report includes Claude Code and OpenCode. Other agents are left out. Claude Code writes the working folder (`cwd`) on every transcript line, so ccusage matches each request on its own. A session that moves between folders adds only its requests made under the root, and a subagent transcript counts when its lines record a folder under the root. A line without `cwd` never matches. A folder recorded in MSYS form such as `/d/Work/TR` does not match the root `D:\Work\TR`.
+
+**How OpenCode rows are counted.** OpenCode records one folder for each session, so ccusage matches an OpenCode session by that folder, and every request of a matched session counts. A subagent session counts when its own recorded folder is under the root. A turn of the `claude-agent` provider is also saved in Claude Code's logs, so the report follows the rule in [Claude Agent Provider](/guide/opencode/#claude-agent-provider). When Claude Code counted the turn, the OpenCode row leaves it out, and the Claude row counts it only if its transcript line records a folder under the root. When Claude Code did not count it, for example because Claude Code has deleted the old transcript, the OpenCode row keeps it. OpenCode data that records no session folder, such as legacy `storage/message` files or a database whose `session` table has no `directory` column, cannot be matched to the root, so ccusage skips it and prints a note on stderr. Total Tokens and the `Workspace total:` line include tokens that the four token columns leave out, such as OpenCode reasoning tokens, as [Cache Tokens](/guide/getting-started#cache-tokens) explains.
 
 `--workspace` needs `--report` or `--html`, and it exists only on `ccusage session`. It cannot be combined with `--id`, `--json`, `--jq`, `--sections`, or `--by-agent`. Each of these combinations exits with code 2 and its own message. `--since`, `--until`, `--timezone`, `--mode`, `--no-cost`, `--compact`, and `--project` work as they do in the session report, and `--since` and `--until` cut individual requests, not whole sessions. A model without a price, such as a self-hosted model, shows `$0.00` and is named in the missing-pricing warning, so compare such models by tokens. When no request matches, ccusage prints `No usage found under <root>` on stderr, writes no HTML file, and exits with code 0.
 

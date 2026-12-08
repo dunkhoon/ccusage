@@ -479,7 +479,11 @@ fn session_report_cache_read_ratio_matches_formula() {
     let row_with = |label: &str| {
         report
             .lines()
-            .find(|line| line.contains(label))
+            .find(|line| {
+                line.split('\u{2502}')
+                    .nth(1)
+                    .is_some_and(|cell| cell.trim() == label)
+            })
             .unwrap_or_else(|| panic!("no {label} row in {report}"))
     };
     assert!(

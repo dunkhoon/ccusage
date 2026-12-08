@@ -5,6 +5,7 @@ use crate::{
     LoadedEntry,
     cli::{AgentReportKind, CostMode, SharedArgs},
 };
+use ccusage_adapter_common::workspace::WorkspaceRoot;
 use ccusage_core::Diagnostics;
 use ccusage_test_support::{fs_fixture, read_fixture_dir};
 
@@ -272,6 +273,7 @@ fn reports_aggregate_schema_read_failures() {
         shared: &shared,
         db_path: &path,
         diagnostics: &diagnostics,
+        sessions: None,
     };
 
     assert!(load_session_aggregate_entries(&connection, &schema, &context).is_empty());
@@ -2612,4 +2614,388 @@ fn detects_sources_regardless_of_the_date_window() {
     };
     assert!(load_entries_from_directory(db_only.root(), &shared).is_empty());
     assert!(super::has_source(db_only.root()));
+}
+
+fn create_db_session_directory_table(path: &Path) {
+    sqlite::open(path)
+        .unwrap()
+        .execute("CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT)")
+        .unwrap();
+}
+
+fn insert_db_session_directory(path: &Path, id: &str, directory: &Path) {
+    let directory = directory.to_string_lossy().into_owned();
+    let db = sqlite::open(path).unwrap();
+    let mut statement = db
+        .prepare("INSERT INTO session (id, directory) VALUES (?1, ?2)")
+        .unwrap();
+    statement.bind((1, id)).unwrap();
+    statement.bind((2, directory.as_str())).unwrap();
+    statement.next().unwrap();
+}
+
+fn create_db_session_directory_aggregate_table(path: &Path) {
+    sqlite::open(path)
+        .unwrap()
+        .execute(
+            "CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT, time_created INTEGER, \
+             cost REAL, tokens_input INTEGER, tokens_output INTEGER, tokens_cache_read INTEGER, \
+             tokens_cache_write INTEGER, tokens_reasoning INTEGER, model TEXT)",
+        )
+        .unwrap();
+}
+
+fn set_db_session_directory(path: &Path, id: &str, directory: &Path) {
+    let directory = directory.to_string_lossy().into_owned();
+    let db = sqlite::open(path).unwrap();
+    let mut statement = db
+        .prepare("UPDATE session SET directory = ?1 WHERE id = ?2")
+        .unwrap();
+    statement.bind((1, directory.as_str())).unwrap();
+    statement.bind((2, id)).unwrap();
+    statement.next().unwrap();
+}
+
+fn load_workspace(directory: &Path, root: &Path, shared: &SharedArgs) -> super::WorkspaceEntries {
+    super::load_workspace_entries(
+        &[directory.to_path_buf()],
+        shared,
+        &WorkspaceRoot::parse(root).unwrap(),
+        &Diagnostics::new("opencode"),
+    )
+}
+
+#[test]
+fn workspace_entries_keep_only_sessions_under_the_root() {
+    let fixture = fs_fixture!({});
+    let data = fixture.path("opencode");
+    std::fs::create_dir_all(&data).unwrap();
+    let db = data.join("opencode.db");
+    let root = fixture.path("workspace");
+    create_db_session_directory_table(&db);
+    create_db_session_message_table(&db, true);
+    for (id, directory) in [
+        ("root-session", root.clone()),
+        ("sub-session", root.join("sub")),
+        ("sibling-session", fixture.path("workspace2")),
+        ("outside-session", fixture.path("outside")),
+    ] {
+        create_db_message(&db, &format!("{id}-message"), id, NOON_UTC_2026_01_01);
+        insert_db_session_message(
+            &db,
+            &format!("{id}-v2-message"),
+            id,
+            "assistant",
+            NOON_UTC_2026_01_01_MS,
+            &assistant_payload(2, 1, 0.01),
+            true,
+        );
+        insert_db_session_directory(&db, id, &directory);
+    }
+    let loaded = load_workspace(
+        &data,
+        &root,
+        &SharedArgs {
+            mode: CostMode::Display,
+            timezone: Some(ccusage_core::cli::ReportTimezone::UTC),
+            ..SharedArgs::default()
+        },
+    );
+    let mut message_ids = loaded
+        .entries
+        .iter()
+        .map(|(entry, _)| entry.message_id.clone().unwrap())
+        .collect::<Vec<_>>();
+    message_ids.sort_unstable();
+
+    assert_eq!(
+        message_ids,
+        [
+            "root-session-message",
+            "root-session-v2-message",
+            "sub-session-message",
+            "sub-session-v2-message",
+        ]
+    );
+    assert!(!loaded.unmatched);
+}
+
+#[test]
+fn workspace_entries_include_subagent_sessions_under_the_root() {
+    let fixture = fs_fixture!({});
+    let db = fixture.path("opencode.db");
+    let root = fixture.path("workspace");
+    let connection = sqlite::open(&db).unwrap();
+    connection
+        .execute("CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT)")
+        .unwrap();
+    let mut statement = connection
+        .prepare("INSERT INTO session (id, parent_id, directory) VALUES (?1, ?2, ?3)")
+        .unwrap();
+    for (id, parent, directory) in [
+        ("parent-session", None, fixture.path("outside")),
+        ("subagent-session", Some("parent-session"), root.clone()),
+    ] {
+        statement.reset().unwrap();
+        statement.bind((1, id)).unwrap();
+        statement.bind((2, parent)).unwrap();
+        statement.bind((3, directory.to_str().unwrap())).unwrap();
+        statement.next().unwrap();
+    }
+    drop(statement);
+    drop(connection);
+    create_db_message(
+        &db,
+        "subagent-message",
+        "subagent-session",
+        NOON_UTC_2026_01_01,
+    );
+    let loaded = load_workspace(
+        fixture.root(),
+        &root,
+        &SharedArgs {
+            mode: CostMode::Display,
+            timezone: Some(ccusage_core::cli::ReportTimezone::UTC),
+            ..SharedArgs::default()
+        },
+    );
+    let message_ids = loaded
+        .entries
+        .iter()
+        .map(|(entry, _)| entry.message_id.as_deref().unwrap())
+        .collect::<Vec<_>>();
+
+    assert_eq!(message_ids, ["subagent-message"]);
+}
+
+#[test]
+fn workspace_entries_drop_aggregate_fallback_outside_the_root() {
+    let fixture = fs_fixture!({});
+    let db = fixture.path("opencode.db");
+    let root = fixture.path("workspace");
+    create_db_session_directory_aggregate_table(&db);
+    create_db_session_message_table(&db, true);
+    for (id, directory) in [
+        ("root-aggregate", root.clone()),
+        ("sibling-aggregate", fixture.path("workspace2")),
+    ] {
+        insert_db_session_aggregate(
+            &db,
+            "session",
+            &SessionAggregateFixture {
+                session_id: id,
+                time_created: NOON_UTC_2026_01_01_MS,
+                model: r#"{"id":"gpt-test","providerID":"openai"}"#,
+                cost: 0.5,
+                input_tokens: 100,
+                output_tokens: 10,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                reasoning_tokens: 0,
+            },
+        );
+        set_db_session_directory(&db, id, &directory);
+    }
+    let loaded = load_workspace(
+        fixture.root(),
+        &root,
+        &SharedArgs {
+            mode: CostMode::Display,
+            timezone: Some(ccusage_core::cli::ReportTimezone::UTC),
+            ..SharedArgs::default()
+        },
+    );
+    let message_ids = loaded
+        .entries
+        .iter()
+        .map(|(entry, _)| entry.message_id.as_deref().unwrap())
+        .collect::<Vec<_>>();
+
+    assert_eq!(message_ids, ["session:root-aggregate"]);
+}
+
+#[test]
+fn workspace_entries_load_every_matched_session_at_and_past_the_bound_variable_limit() {
+    for matched in [super::MAX_BOUND_VARIABLES, super::MAX_BOUND_VARIABLES + 1] {
+        let fixture = fs_fixture!({});
+        let db = fixture.path("opencode.db");
+        let root = fixture.path("workspace");
+        let connection = sqlite::open(&db).unwrap();
+        connection
+            .execute("CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT); BEGIN")
+            .unwrap();
+        let mut statement = connection
+            .prepare("INSERT INTO session (id, directory) VALUES (?1, ?2)")
+            .unwrap();
+        let sessions = (0..matched)
+            .map(|index| (format!("root-{index}"), root.clone()))
+            .chain([("outside".to_string(), fixture.path("outside"))]);
+        for (id, directory) in sessions {
+            statement.reset().unwrap();
+            statement.bind((1, id.as_str())).unwrap();
+            statement.bind((2, directory.to_str().unwrap())).unwrap();
+            statement.next().unwrap();
+        }
+        drop(statement);
+        connection.execute("COMMIT").unwrap();
+        drop(connection);
+        let last = format!("root-{}", matched - 1);
+        create_db_message(&db, "first", "root-0", NOON_UTC_2026_01_01);
+        create_db_message(&db, "last", &last, NOON_UTC_2026_01_01);
+        create_db_message(&db, "shared", "outside", NOON_UTC_2026_01_01);
+        create_db_session_message_table(&db, true);
+        insert_db_session_message(
+            &db,
+            "shared",
+            "root-0",
+            "assistant",
+            NOON_UTC_2026_01_01_MS,
+            &assistant_payload(2, 1, 0.01),
+            true,
+        );
+
+        let loaded = load_workspace(
+            fixture.root(),
+            &root,
+            &SharedArgs {
+                mode: CostMode::Display,
+                timezone: Some(ccusage_core::cli::ReportTimezone::UTC),
+                ..SharedArgs::default()
+            },
+        );
+        let mut entries = loaded
+            .entries
+            .iter()
+            .map(|(entry, _)| {
+                (
+                    entry.message_id.as_deref().unwrap(),
+                    entry.session_id.as_ref(),
+                )
+            })
+            .collect::<Vec<_>>();
+        entries.sort_unstable();
+
+        assert_eq!(
+            entries,
+            [
+                ("first", "root-0"),
+                ("last", last.as_str()),
+                ("shared", "root-0")
+            ],
+            "{matched} matched sessions"
+        );
+    }
+}
+
+#[test]
+fn workspace_entries_report_legacy_storage_as_unmatched() {
+    let fixture = fs_fixture!({
+        "storage/message/session-a/msg-1.json": r#"{"id":"msg-1","sessionID":"session-a","providerID":"anthropic","modelID":"claude-sonnet-4-20250514","time":{"created":1767312000000},"tokens":{"input":1,"output":1}}"#,
+    });
+    let loaded = load_workspace(
+        fixture.root(),
+        &fixture.path("workspace"),
+        &SharedArgs {
+            mode: CostMode::Display,
+            ..SharedArgs::default()
+        },
+    );
+
+    assert!(loaded.entries.is_empty());
+    assert!(loaded.unmatched);
+}
+
+#[test]
+fn workspace_entries_report_a_database_without_session_folders_as_unmatched() {
+    let fixture = fs_fixture!({});
+    let db = fixture.path("opencode.db");
+    create_db_message(&db, "msg-1", "session-a", NOON_UTC_2026_01_01);
+    sqlite::open(&db)
+        .unwrap()
+        .execute("CREATE TABLE session (id TEXT PRIMARY KEY)")
+        .unwrap();
+    let loaded = load_workspace(
+        fixture.root(),
+        &fixture.path("workspace"),
+        &SharedArgs {
+            mode: CostMode::Display,
+            ..SharedArgs::default()
+        },
+    );
+
+    assert!(loaded.entries.is_empty());
+    assert!(loaded.unmatched);
+}
+
+#[test]
+fn workspace_entries_skip_nothing_from_a_database_without_usage_rows() {
+    let fixture = fs_fixture!({});
+    let db = fixture.path("opencode.db");
+    create_db_session_message_table(&db, true);
+    sqlite::open(&db)
+        .unwrap()
+        .execute("CREATE TABLE session (id TEXT PRIMARY KEY)")
+        .unwrap();
+    let loaded = load_workspace(
+        fixture.root(),
+        &fixture.path("workspace"),
+        &SharedArgs {
+            mode: CostMode::Display,
+            ..SharedArgs::default()
+        },
+    );
+
+    assert!(loaded.entries.is_empty());
+    assert!(!loaded.unmatched);
+}
+
+#[test]
+fn workspace_entries_pair_claude_agent_turns_with_their_claude_session() {
+    let fixture = fs_fixture!({});
+    let db = fixture.path("opencode.db");
+    let root = fixture.path("workspace");
+    create_db_session_message_table(&db, true);
+    create_db_session_directory_table(&db);
+    insert_db_session_directory(&db, "root-session", &root);
+    insert_db_session_message(
+        &db,
+        "agent",
+        "root-session",
+        "assistant",
+        1_767_312_000_000,
+        r#"{"time":{"created":1767312000000},"model":{"id":"opus","providerID":"claude-agent"},"content":[{"type":"tool","native":{"sessionID":"claude-a","messageID":"m"}}],"tokens":{"input":100},"cost":0}"#,
+        true,
+    );
+    insert_db_session_message(
+        &db,
+        "plain",
+        "root-session",
+        "assistant",
+        1_767_312_000_000,
+        &assistant_payload(5, 1, 0.01),
+        true,
+    );
+    let loaded = load_workspace(
+        fixture.root(),
+        &root,
+        &SharedArgs {
+            mode: CostMode::Display,
+            timezone: Some(ccusage_core::cli::ReportTimezone::UTC),
+            ..SharedArgs::default()
+        },
+    );
+    let mut linked = loaded
+        .entries
+        .iter()
+        .map(|(entry, native_session)| {
+            (
+                entry.message_id.as_deref().unwrap(),
+                native_session.as_deref(),
+            )
+        })
+        .collect::<Vec<_>>();
+    linked.sort_unstable();
+
+    assert_eq!(linked, [("agent", Some("claude-a")), ("plain", None)]);
+    assert!(!loaded.unmatched);
 }

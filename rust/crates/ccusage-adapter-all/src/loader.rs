@@ -168,11 +168,20 @@ pub(super) fn load_opencode_entries(
     if include_claude_agent {
         return Ok((entries.into_iter().map(|(entry, _)| entry).collect(), None));
     }
+    retain_claude_uncounted(
+        entries,
+        claude_source.map_or(shared, |source| &source.shared),
+    )
+}
+
+pub(super) fn retain_claude_uncounted(
+    entries: Vec<opencode::LinkedEntry>,
+    claude_shared: &SharedArgs,
+) -> Result<(Vec<LoadedEntry>, Option<Diagnostics>)> {
     let sessions = native_sessions(&entries);
     if sessions.is_empty() {
         return Ok((entries.into_iter().map(|(entry, _)| entry).collect(), None));
     }
-    let claude_shared = claude_source.map_or(shared, |source| &source.shared);
     let diagnostics = Diagnostics::new("claude");
     let counted = claude::SOURCE.counted(claude_shared, sessions, &diagnostics)?;
     Ok((counted.retain_uncounted(entries), Some(diagnostics)))
