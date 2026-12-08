@@ -312,17 +312,122 @@ fn session_report_keeps_breakdown_and_timezone() {
 #[test]
 fn rejects_session_report_options_without_an_id() {
     for flags in [&["--report"][..], &["--html", "out.html"]] {
-        for prefix in [
-            &["ccusage", "session"][..],
-            &["ccusage", "claude", "session"],
-        ] {
-            assert_eq!(
-                parse_error(&[prefix, flags].concat()),
-                "The --report and --html options require --id.",
-                "{prefix:?} {flags:?}"
-            );
-        }
+        assert_eq!(
+            parse_error(&[&["ccusage", "session"][..], flags].concat()),
+            "The --report and --html options require --id or --workspace.",
+            "{flags:?}"
+        );
+        assert_eq!(
+            parse_error(&[&["ccusage", "claude", "session"][..], flags].concat()),
+            "The --report and --html options require --id.",
+            "{flags:?}"
+        );
     }
+}
+
+fn workspace_args(args: &[&str]) -> WorkspaceReportArgs {
+    let Command::Workspace(args) = parse(args) else {
+        panic!("expected a workspace report");
+    };
+    args
+}
+
+#[test]
+fn parses_the_workspace_root_in_both_spellings() {
+    for args in [
+        &[
+            "ccusage",
+            "session",
+            "--workspace",
+            "D:/Work/TR",
+            "--report",
+        ][..],
+        &["ccusage", "session", "--workspace=D:/Work/TR", "--report"],
+    ] {
+        let parsed = workspace_args(args);
+        assert_eq!(parsed.root, std::path::Path::new("D:/Work/TR"), "{args:?}");
+        assert!(parsed.report.html.is_none(), "{args:?}");
+        assert_eq!(parsed.unified.kind, AgentReportKind::Session, "{args:?}");
+    }
+}
+
+#[test]
+fn workspace_html_implies_the_report_and_keeps_the_project_filter() {
+    let parsed = workspace_args(&[
+        "ccusage",
+        "session",
+        "--workspace",
+        "D:/Work/TR",
+        "--html",
+        "w.html",
+        "--project",
+        "repo",
+    ]);
+    assert_eq!(
+        parsed.report.html.as_deref(),
+        Some(std::path::Path::new("w.html"))
+    );
+    assert_eq!(
+        parsed.unified.options.claude_project.as_deref(),
+        Some("repo")
+    );
+}
+
+#[test]
+fn rejects_workspace_combinations_each_with_its_own_message() {
+    for (flags, message) in [
+        (
+            &["--workspace", "D:/Work/TR"][..],
+            "The --workspace option requires --report or --html.",
+        ),
+        (
+            &["--workspace", "D:/Work/TR", "--report", "--id", "abc"],
+            "The --workspace and --id options cannot be used together.",
+        ),
+        (
+            &["--workspace", "D:/Work/TR", "--report", "--json"],
+            "The --workspace option cannot be used with --json or --jq.",
+        ),
+        (
+            &["--workspace", "D:/Work/TR", "--report", "--jq", ".totals"],
+            "The --workspace option cannot be used with --json or --jq.",
+        ),
+        (
+            &[
+                "--workspace",
+                "D:/Work/TR",
+                "--report",
+                "--sections",
+                "daily",
+            ],
+            "The --workspace option cannot be used with --sections or --by-agent.",
+        ),
+        (
+            &["--workspace", "D:/Work/TR", "--report", "--by-agent"],
+            "The --workspace option cannot be used with --sections or --by-agent.",
+        ),
+    ] {
+        assert_eq!(
+            parse_error(&[&["ccusage", "session"][..], flags].concat()),
+            message,
+            "{flags:?}"
+        );
+    }
+}
+
+#[test]
+fn claude_session_does_not_take_the_workspace_option() {
+    assert_eq!(
+        parse_error(&[
+            "ccusage",
+            "claude",
+            "session",
+            "--workspace",
+            "D:/Work/TR",
+            "--report"
+        ]),
+        "Unknown session option '--workspace'"
+    );
 }
 
 #[test]

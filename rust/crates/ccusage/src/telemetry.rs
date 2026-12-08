@@ -244,6 +244,7 @@ fn command_name(command: Option<&Command>) -> String {
     let (agent, report) = match command {
         None => (None, "daily"),
         Some(Command::All(args)) => (None, report_name(args.kind)),
+        Some(Command::Workspace(_)) => (None, "session"),
         Some(Command::Claude { report, .. }) => (
             Some("claude"),
             match report {

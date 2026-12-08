@@ -67,6 +67,15 @@ expression: cases
   {
     "args": [
       "ccusage",
+      "session",
+      "--workspace",
+      "D:/Work/TR"
+    ],
+    "error": "The --workspace option requires --report or --html."
+  },
+  {
+    "args": [
+      "ccusage",
       "codex",
       "yearly"
     ],

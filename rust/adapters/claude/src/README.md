@@ -75,7 +75,14 @@ Explicit null values in the record fields ccusage reads (`sessionId`, `requestId
 `version`, `costUSD`, `isApiErrorMessage`, message `id` and `model`, and usage
 `speed`, `cache_read_input_tokens` and `cache_creation_input_tokens`) reject that
 record quietly; so does such a null in an advisor iteration that is read. Missing
-optional fields remain valid. Unread members, including `cwd`, nested tool-result
+optional fields remain valid. Unread members, including nested tool-result
 metadata and non-advisor iterations, do not impose a null contract. An advisor
 iteration that cannot be decoded for other reasons produces an invalid-data diagnostic while the
 parent usage and valid sibling iterations remain counted.
+
+The top-level `cwd` of each record is read leniently. A null, a missing member, any
+value that is not text, or text that does not decode (an invalid UTF-8 byte or a
+lone surrogate escape) leaves the request without a working folder, and the record
+still counts. A record that repeats `cwd` is rejected, as one that repeats
+`timestamp` is. `session --workspace` keeps a request only when its folder is inside
+the root, so a request without a folder never matches.

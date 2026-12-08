@@ -478,6 +478,73 @@ fn allows_missing_optional_fields_and_nullable_unread_members() {
 }
 
 #[test]
+fn reads_the_working_folder_of_each_request_and_skips_values_that_are_not_text() {
+    let fixture = fs_fixture!({
+        "projects/project-a/session-a.jsonl": [
+            r#"{"timestamp":"2026-01-02T10:00:00Z","requestId":"text","cwd":"D:\\Work\\TR","message":{"id":"text","usage":{"input_tokens":1,"output_tokens":1}}}"#,
+            r#"{"timestamp":"2026-01-02T10:01:00Z","requestId":"null","cwd":null,"message":{"id":"null","usage":{"input_tokens":1,"output_tokens":1}}}"#,
+            r#"{"timestamp":"2026-01-02T10:02:00Z","requestId":"number","cwd":5,"message":{"id":"number","usage":{"input_tokens":1,"output_tokens":1}}}"#,
+            r#"{"timestamp":"2026-01-02T10:03:00Z","requestId":"object","cwd":{"path":"D:\\Work"},"message":{"id":"object","usage":{"input_tokens":1,"output_tokens":1}}}"#,
+            r#"{"timestamp":"2026-01-02T10:04:00Z","requestId":"missing","message":{"id":"missing","usage":{"input_tokens":1,"output_tokens":1}}}"#,
+        ].join("\n"),
+    });
+
+    let loaded = read_usage_file(
+        &fixture.path("projects/project-a/session-a.jsonl"),
+        &JiffTimeZone::UTC,
+        CostMode::Display,
+        None,
+    );
+
+    let folders = loaded
+        .entries
+        .iter()
+        .map(|entry| entry.cwd.as_deref())
+        .collect::<Vec<_>>();
+    assert_eq!(folders, [Some(r"D:\Work\TR"), None, None, None, None]);
+}
+
+#[test]
+fn a_working_folder_that_does_not_decode_leaves_the_request_counted_without_a_folder() {
+    let fixture = ccusage_test_support::Fixture::new();
+    let path = fixture.write_file("projects/project-a/session-a.jsonl", "");
+    std::fs::write(
+        &path,
+        [
+            b"{\"timestamp\":\"2026-01-02T10:00:00Z\",\"cwd\":\"TR\xff\",\"message\":{\"id\":\"byte\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}}".as_slice(),
+            br#"{"timestamp":"2026-01-02T10:01:00Z","cwd":"TR\uD800","message":{"id":"surrogate","usage":{"input_tokens":1,"output_tokens":1}}}"#,
+            br#"{"cwd":"TR\uD800","data":{"message":{"timestamp":"2026-01-02T10:02:00Z","message":{"id":"progress","usage":{"input_tokens":1,"output_tokens":1}}}}}"#,
+        ]
+        .join(&b'\n'),
+    )
+    .unwrap();
+    let diagnostics = Diagnostics::new("claude");
+
+    let loaded = read_usage_file_with_diagnostics(
+        &path,
+        &JiffTimeZone::UTC,
+        CostMode::Display,
+        None,
+        &diagnostics,
+    );
+
+    let requests = loaded
+        .entries
+        .iter()
+        .map(|entry| (entry.message_id.as_deref(), entry.cwd.as_deref()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        requests,
+        [
+            (Some("byte"), None),
+            (Some("surrogate"), None),
+            (Some("progress"), None)
+        ]
+    );
+    assert_eq!(diagnostics.skipped(ccusage_core::SkipKind::InvalidData), 0);
+}
+
+#[test]
 fn rejects_null_under_escaped_read_field_names() {
     for line in [
         br#"{"timestamp":"2026-01-02T10:00:00Z","message":{"m\u006fdel":null,"usage":{"input_tokens":1,"output_tokens":2}}}"#.as_slice(),
@@ -1603,6 +1670,7 @@ fn loaded_usage_entry(fixture: UsageEntryFixture) -> ClaudeEntry {
         original_model: Some("claude-sonnet-4-20250514".to_string()),
         request: crate::dedupe::Request::Id(fixture.request_id.into()),
         is_sidechain: fixture.is_sidechain,
+        cwd: None,
         entry: LoadedEntry {
             usage: TokenUsageRaw {
                 input_tokens: 0,

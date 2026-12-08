@@ -1,7 +1,7 @@
 use std::{borrow::Cow, sync::Arc};
 
 use ccusage_adapter_common::json::JsonText;
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 
 use crate::{
     GuardedUsage, IteratedTokenUsage, Nullable, Rejection, TimestampMs, TokenUsageRaw,
@@ -9,7 +9,7 @@ use crate::{
     cli::IsoDate,
     dedupe::{DedupEntry, DedupKey, Request},
     non_null,
-    usage_wire::{Text, deserialize_borrowed_usage_line},
+    usage_wire::{LenientText, Text, deserialize_borrowed_usage_line},
 };
 
 mod links;
@@ -100,6 +100,7 @@ pub(crate) struct ClaudeUsageRecord<'a> {
     pub(super) request_id: Option<String>,
     pub(super) is_sidechain: Option<bool>,
     pub(super) is_api_error_message: Option<bool>,
+    pub(super) cwd: Option<Cow<'a, str>>,
 }
 
 #[derive(Debug)]
@@ -111,7 +112,7 @@ pub(crate) struct ClaudeUsageMessage {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RawUsageRecord<'a> {
+struct RawUsageRecord<'a, Cwd> {
     #[serde(borrow)]
     timestamp: Text<'a>,
     message: RawUsageMessage,
@@ -127,9 +128,11 @@ struct RawUsageRecord<'a> {
     is_sidechain: Option<bool>,
     #[serde(default, deserialize_with = "crate::nullable")]
     is_api_error_message: Nullable<bool>,
+    #[serde(default)]
+    cwd: Cwd,
 }
 
-impl<'a> RawUsageRecord<'a> {
+impl<'a, Cwd: Into<LenientText<'a>>> RawUsageRecord<'a, Cwd> {
     fn decode(self) -> std::result::Result<ClaudeUsageRecord<'a>, Rejection> {
         Ok(ClaudeUsageRecord {
             timestamp: self.timestamp.0,
@@ -140,6 +143,7 @@ impl<'a> RawUsageRecord<'a> {
             request_id: non_null(self.request_id)?,
             is_sidechain: self.is_sidechain,
             is_api_error_message: non_null(self.is_api_error_message)?,
+            cwd: self.cwd.into().0,
         })
     }
 }
@@ -169,7 +173,19 @@ impl RawUsageMessage {
 pub(crate) fn parse_usage_line<'a>(
     line: &'a JsonText<'a>,
 ) -> std::result::Result<(ClaudeUsageRecord<'a>, AdvisorLookup), Rejection> {
-    match deserialize_borrowed_usage_line::<RawUsageRecord<'a>>(line) {
+    match parse_usage_record::<LenientText<'a>>(line) {
+        Err(Rejection::Malformed) => parse_usage_record::<IgnoredAny>(line),
+        parsed => parsed,
+    }
+}
+
+fn parse_usage_record<'a, Cwd>(
+    line: &'a JsonText<'a>,
+) -> std::result::Result<(ClaudeUsageRecord<'a>, AdvisorLookup), Rejection>
+where
+    Cwd: Deserialize<'a> + Default + Into<LenientText<'a>>,
+{
+    match deserialize_borrowed_usage_line::<RawUsageRecord<'a, Cwd>>(line) {
         Ok(raw) => {
             let entry = raw.decode()?;
             let lookup = if entry.message.usage.has_advisor_iteration {
@@ -179,7 +195,7 @@ pub(crate) fn parse_usage_line<'a>(
             };
             Ok((entry, lookup))
         }
-        Err(_) => deserialize_borrowed_usage_line::<AgentProgressEntry<'a>>(line)
+        Err(_) => deserialize_borrowed_usage_line::<AgentProgressEntry<'a, Cwd>>(line)
             .and_then(AgentProgressEntry::decode)
             .map(|entry| {
                 let lookup = if entry.message.usage.has_advisor_iteration {
@@ -194,15 +210,17 @@ pub(crate) fn parse_usage_line<'a>(
 
 // NOTE(2026-05-19, #977): Claude Code also writes assistant usage under `data.message.message` in AgentProgress records. Read that envelope for subagent usage.
 #[derive(Deserialize)]
-struct AgentProgressEntry<'a> {
+struct AgentProgressEntry<'a, Cwd> {
     #[serde(rename = "sessionId")]
     #[serde(borrow, default, deserialize_with = "crate::nullable")]
     session_id: Nullable<Text<'a>>,
     #[serde(borrow)]
     data: AgentProgressData<'a>,
+    #[serde(default)]
+    cwd: Cwd,
 }
 
-impl<'a> AgentProgressEntry<'a> {
+impl<'a, Cwd: Into<LenientText<'a>>> AgentProgressEntry<'a, Cwd> {
     fn decode(self) -> std::result::Result<ClaudeUsageRecord<'a>, Rejection> {
         let message = self.data.message;
         Ok(ClaudeUsageRecord {
@@ -214,6 +232,7 @@ impl<'a> AgentProgressEntry<'a> {
             cost_usd: non_null(message.cost_usd)?,
             request_id: non_null(message.request_id)?,
             is_sidechain: message.is_sidechain,
+            cwd: self.cwd.into().0,
         })
     }
 }

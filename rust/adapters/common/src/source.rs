@@ -8,7 +8,7 @@ use ccusage_core::{
     summary_period,
 };
 
-use crate::{pipeline, rows::SourceRow, timestamps::changed_before};
+use crate::{pipeline, rows::SourceRow, timestamps::changed_before, workspace::WorkspaceRoot};
 
 pub trait UsageSource: Sync {
     fn id(&self) -> &'static str;
@@ -20,6 +20,16 @@ pub trait UsageSource: Sync {
     }
 
     fn load_rows(&self, request: &LoadRequest<'_>) -> Result<LoadedRows>;
+
+    /// Loads the usage recorded in `root` or below it. `None` leaves this source out of the
+    /// workspace report.
+    fn workspace_entries(
+        &self,
+        _request: &LoadRequest<'_>,
+        _root: &WorkspaceRoot,
+    ) -> Option<Result<Vec<LoadedEntry>>> {
+        None
+    }
 
     fn has_data(&self) -> bool {
         false

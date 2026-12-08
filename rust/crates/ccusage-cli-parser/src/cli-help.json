@@ -338,10 +338,27 @@
 			"description": "Also write the session report to a self-contained HTML file, replacing an existing file"
 		}
 	],
+	"session_report_options": [
+		{
+			"flags": "--report",
+			"description": "Print a per-model analysis of the session with --id, or of the folder with --workspace (cost share, cache-read ratio, top requests)",
+			"default": "false"
+		},
+		{
+			"flags": "--html <path>",
+			"description": "Also write the report to a self-contained HTML file, replacing an existing file"
+		}
+	],
 	"session_options": [
 		{
 			"flags": "-i, --id <id>",
 			"description": "Filter to specific session ID"
+		}
+	],
+	"session_workspace_options": [
+		{
+			"flags": "--workspace <path>",
+			"description": "With --report or --html, report every request recorded in this folder or below it, with an Agent column"
 		}
 	],
 	"shared_claude_options": [

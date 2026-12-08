@@ -161,6 +161,7 @@ pub(super) struct ParsedUsage<'a> {
     pub(super) recorded_session_id: Option<Arc<str>>,
     pub(super) cost_usd: Option<f64>,
     pub(super) is_api_error_message: Option<bool>,
+    pub(super) cwd: Option<Cow<'a, str>>,
 }
 
 impl ParsedUsage<'_> {

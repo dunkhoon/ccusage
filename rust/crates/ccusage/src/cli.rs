@@ -3,7 +3,10 @@ mod sources;
 
 use std::{env, ffi::OsString, ops::ControlFlow, process::ExitCode};
 
-use ccusage_cli::{AgentCommand, AgentCommandArgs, Command, ReportClock, ReportTimezone, WeekDay};
+use ccusage_cli::{
+    AgentCommand, AgentCommandArgs, Command, ReportClock, ReportTimezone, WeekDay,
+    WorkspaceReportArgs,
+};
 use ccusage_cli_parser::{parse_cli, parse_report_args_with_config};
 use ccusage_config::ConfigContext;
 
@@ -29,7 +32,9 @@ pub(crate) fn parse() -> Result<Option<Command>, ExitCode> {
             ccusage_core::errln!("WARN {warning}");
         }
     }
-    if let Command::All(unified) = &mut command {
+    if let Command::All(unified) | Command::Workspace(WorkspaceReportArgs { unified, .. }) =
+        &mut command
+    {
         sources::resolve(unified, &args, &config).map_err(usage_error)?;
     }
     if let Command::Agent(ccusage_cli::StandardAgent::OpenCode, AgentCommand::Report(focused)) =

@@ -71,6 +71,7 @@ impl ReportClock {
 
 pub enum Command {
     All(AgentCommandArgs),
+    Workspace(WorkspaceReportArgs),
     Claude {
         report: ClaudeReport,
         project: Option<String>,
@@ -122,6 +123,7 @@ impl Command {
     pub fn shared(&self) -> Option<&SharedArgs> {
         match self {
             Self::All(args) | Self::Agent(_, AgentCommand::Report(args)) => Some(&args.shared),
+            Self::Workspace(args) => Some(&args.unified.shared),
             Self::Claude { report, .. } => Some(match report {
                 ClaudeReport::Daily(args) => &args.shared,
                 ClaudeReport::Monthly(shared) => shared,
@@ -137,6 +139,7 @@ impl Command {
     pub fn shared_mut(&mut self) -> Option<&mut SharedArgs> {
         match self {
             Self::All(args) | Self::Agent(_, AgentCommand::Report(args)) => Some(&mut args.shared),
+            Self::Workspace(args) => Some(&mut args.unified.shared),
             Self::Claude { report, .. } => Some(match report {
                 ClaudeReport::Daily(args) => &mut args.shared,
                 ClaudeReport::Monthly(shared) => shared,
@@ -158,7 +161,8 @@ impl Command {
                 ClaudeReport::Weekly(args) => Some((PeriodUnit::Week, args.start_of_week)),
                 ClaudeReport::Session(_) | ClaudeReport::Blocks(_) => None,
             },
-            Self::Statusline(_)
+            Self::Workspace(_)
+            | Self::Statusline(_)
             | Self::Telemetry(_)
             | Self::Agent(_, AgentCommand::Statusline(_)) => None,
         }
@@ -242,6 +246,14 @@ pub struct SessionArgs {
 #[derive(Clone, Debug, Default)]
 pub struct SessionReportOptions {
     pub html: Option<PathBuf>,
+}
+
+#[derive(Clone)]
+pub struct WorkspaceReportArgs {
+    /// Resolved as for `ccusage session`, so each source reads its own config sections.
+    pub unified: AgentCommandArgs,
+    pub root: PathBuf,
+    pub report: SessionReportOptions,
 }
 
 #[derive(Clone)]

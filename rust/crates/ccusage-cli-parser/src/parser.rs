@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, ffi::OsString, ops::ControlFlow};
+use std::{collections::BTreeMap, ffi::OsString, ops::ControlFlow, path::PathBuf};
 
 use crate::arg_parser::ArgParser;
 use crate::help::help_text_for_args;
@@ -6,7 +6,7 @@ use ccusage_cli::{
     AgentCommand, AgentCommandArgs, AgentCommandKind, AgentId, AgentReportKind, BlocksArgs,
     BlocksOption, ClaudeReport, ClaudeStatuslineOption, CliConfig, Command, ReportTimezone,
     SessionArgs, SessionLength, SharedArgs, StandardAgent, StatuslineArgs, TelemetryAction,
-    WeekDay, WeeklyArgs,
+    WeekDay, WeeklyArgs, WorkspaceReportArgs,
 };
 
 mod agents;
@@ -174,7 +174,9 @@ pub fn parse_report_args_with_config<I>(
 where
     I: IntoIterator<Item = OsString>,
 {
-    let (Command::All(args) | Command::Agent(_, AgentCommand::Report(args))) =
+    let (Command::All(args)
+    | Command::Workspace(WorkspaceReportArgs { unified: args, .. })
+    | Command::Agent(_, AgentCommand::Report(args))) =
         parse_with_timezone(argument_parser(args)?, config, known_timezone)?
     else {
         return Err("Expected a report that loads agent sources".to_string());
@@ -489,6 +491,7 @@ fn parse_top_level_session_command(
         report: None,
     };
     let mut project = None;
+    let mut workspace = None;
     let mut sections = initial_options.sections;
     let mut by_agent = initial_options.by_agent;
     while parser.peek().is_some() {
@@ -502,10 +505,14 @@ fn parse_top_level_session_command(
         }
         match parser.next_flag()?.as_str() {
             "-i" | "--id" => args.id = Some(parser.value_for("--id")?),
+            "--workspace" => workspace = Some(PathBuf::from(parser.value_for("--workspace")?)),
             flag => return Err(format!("Unknown session option '{flag}'")),
         }
     }
-    validate_session_report(&args)?;
+    if let Some(root) = workspace {
+        return workspace_command(args, root, project, sections.is_some() || by_agent);
+    }
+    validate_session_report(&args, "--id or --workspace")?;
 
     if args.id.is_some() {
         if sections.is_some() || by_agent {
@@ -523,6 +530,35 @@ fn parse_top_level_session_command(
         sections,
         by_agent,
         ..report
+    }))
+}
+
+fn workspace_command(
+    args: SessionArgs,
+    root: PathBuf,
+    project: Option<String>,
+    unified_options: bool,
+) -> Result<Command, String> {
+    if args.id.is_some() {
+        return Err("The --workspace and --id options cannot be used together.".to_string());
+    }
+    if args.shared.json || args.shared.jq.is_some() {
+        return Err("The --workspace option cannot be used with --json or --jq.".to_string());
+    }
+    if unified_options {
+        return Err(
+            "The --workspace option cannot be used with --sections or --by-agent.".to_string(),
+        );
+    }
+    let Some(report) = args.report else {
+        return Err("The --workspace option requires --report or --html.".to_string());
+    };
+    let mut unified = agent_command_args(args.shared, AgentReportKind::Session);
+    unified.options.claude_project = project;
+    Ok(Command::Workspace(WorkspaceReportArgs {
+        unified,
+        root,
+        report,
     }))
 }
 

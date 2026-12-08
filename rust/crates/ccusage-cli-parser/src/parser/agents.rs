@@ -152,7 +152,7 @@ fn parse_claude_session_command(
             flag => return Err(format!("Unknown session option '{flag}'")),
         }
     }
-    validate_session_report(&args)?;
+    validate_session_report(&args, "--id")?;
     Ok(Command::Claude {
         report: ClaudeReport::Session(args),
         project,

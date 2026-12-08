@@ -203,6 +203,7 @@ pub(crate) fn read_usage_file<E>(
                 recorded_session_id,
                 cost_usd: data.cost_usd,
                 is_api_error_message: data.is_api_error_message,
+                cwd: data.cwd,
             };
             let advisors = advisors
                 .usages
@@ -227,6 +228,7 @@ pub(crate) fn read_usage_file<E>(
                         recorded_session_id: parent.recorded_session_id.clone(),
                         cost_usd: None,
                         is_api_error_message: parent.is_api_error_message,
+                        cwd: parent.cwd.clone(),
                     }
                 })
                 .collect::<Vec<_>>();
