@@ -30,7 +30,9 @@ impl WorkspaceRoot {
                 Component::ParentDir => {
                     path.pop();
                 }
-                component => path.push(component),
+                Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+                    path.push(component);
+                }
             }
         }
         let key = folder_key(&path.to_string_lossy()).collect();
