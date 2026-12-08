@@ -232,7 +232,7 @@ pub(super) fn load_workspace_entries(
             &mut collector,
         );
     }
-    // NOTE(2026-12-08): OpenCode's claude-agent provider records Claude turns that also exist in the Claude logs, and the Claude rows of the workspace report already come from the Claude adapter. Keeping only unlinked turns here leaves each linked turn to Claude instead of counting it twice.
+    // NOTE(2026-12-08, OpenCode 1.19.3): OpenCode's claude-agent provider records Claude turns that also exist in the Claude logs, and the Claude rows of the workspace report already come from the Claude adapter. Keeping only unlinked turns here leaves each linked turn to Claude instead of counting it twice.
     let entries = collector
         .finish()
         .into_iter()
