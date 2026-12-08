@@ -121,6 +121,12 @@ impl<'de: 'a, 'a> Deserialize<'de> for LenientText<'a> {
     }
 }
 
+impl From<IgnoredAny> for LenientText<'_> {
+    fn from(_: IgnoredAny) -> Self {
+        Self(None)
+    }
+}
+
 struct LenientTextVisitor;
 
 impl<'de> Visitor<'de> for LenientTextVisitor {
