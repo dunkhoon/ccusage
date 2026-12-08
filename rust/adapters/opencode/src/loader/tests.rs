@@ -2815,6 +2815,79 @@ fn workspace_entries_drop_aggregate_fallback_outside_the_root() {
 }
 
 #[test]
+fn workspace_entries_load_every_matched_session_at_and_past_the_bound_variable_limit() {
+    for matched in [super::MAX_BOUND_VARIABLES, super::MAX_BOUND_VARIABLES + 1] {
+        let fixture = fs_fixture!({});
+        let db = fixture.path("opencode.db");
+        let root = fixture.path("workspace");
+        let connection = sqlite::open(&db).unwrap();
+        connection
+            .execute("CREATE TABLE session (id TEXT PRIMARY KEY, directory TEXT); BEGIN")
+            .unwrap();
+        let mut statement = connection
+            .prepare("INSERT INTO session (id, directory) VALUES (?1, ?2)")
+            .unwrap();
+        let sessions = (0..matched)
+            .map(|index| (format!("root-{index}"), root.clone()))
+            .chain([("outside".to_string(), fixture.path("outside"))]);
+        for (id, directory) in sessions {
+            statement.reset().unwrap();
+            statement.bind((1, id.as_str())).unwrap();
+            statement.bind((2, directory.to_str().unwrap())).unwrap();
+            statement.next().unwrap();
+        }
+        drop(statement);
+        connection.execute("COMMIT").unwrap();
+        drop(connection);
+        let last = format!("root-{}", matched - 1);
+        create_db_message(&db, "first", "root-0", NOON_UTC_2026_01_01);
+        create_db_message(&db, "last", &last, NOON_UTC_2026_01_01);
+        create_db_message(&db, "shared", "outside", NOON_UTC_2026_01_01);
+        create_db_session_message_table(&db, true);
+        insert_db_session_message(
+            &db,
+            "shared",
+            "root-0",
+            "assistant",
+            NOON_UTC_2026_01_01_MS,
+            &assistant_payload(2, 1, 0.01),
+            true,
+        );
+
+        let loaded = load_workspace(
+            fixture.root(),
+            &root,
+            &SharedArgs {
+                mode: CostMode::Display,
+                timezone: Some(ccusage_core::cli::ReportTimezone::UTC),
+                ..SharedArgs::default()
+            },
+        );
+        let mut entries = loaded
+            .entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry.message_id.as_deref().unwrap(),
+                    entry.session_id.as_ref(),
+                )
+            })
+            .collect::<Vec<_>>();
+        entries.sort_unstable();
+
+        assert_eq!(
+            entries,
+            [
+                ("first", "root-0"),
+                ("last", last.as_str()),
+                ("shared", "root-0")
+            ],
+            "{matched} matched sessions"
+        );
+    }
+}
+
+#[test]
 fn workspace_entries_report_legacy_storage_as_unmatched() {
     let fixture = fs_fixture!({
         "storage/message/session-a/msg-1.json": r#"{"id":"msg-1","sessionID":"session-a","providerID":"anthropic","modelID":"claude-sonnet-4-20250514","time":{"created":1767312000000},"tokens":{"input":1,"output":1}}"#,

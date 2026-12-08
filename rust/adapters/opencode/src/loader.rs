@@ -161,7 +161,6 @@ pub(super) fn load_workspace_entries(
     let tz = load_context.window().timezone();
     let window = DateWindow::from_shared(shared, tz);
     let mut collector = EntryCollector::default();
-    let mut matched_ids = HashSet::new();
     let mut unmatched = false;
     for directory in directories {
         let Some(db_path) = db_path(directory, diagnostics) else {
@@ -216,7 +215,6 @@ pub(super) fn load_workspace_entries(
         if ids.is_empty() {
             continue;
         }
-        matched_ids.extend(ids.iter().cloned());
         load_entries_from_database(
             &DatabaseLoadContext {
                 sessions: Some(&ids),
@@ -236,9 +234,7 @@ pub(super) fn load_workspace_entries(
     let entries = collector
         .finish()
         .into_iter()
-        .filter(|(entry, native_session)| {
-            native_session.is_none() && matched_ids.contains(entry.session_id.as_ref())
-        })
+        .filter(|(_, native_session)| native_session.is_none())
         .map(|(entry, _)| entry)
         .collect();
     WorkspaceEntries { entries, unmatched }
@@ -253,6 +249,13 @@ struct DatabaseLoadContext<'a> {
     db_path: &'a Path,
     diagnostics: &'a Diagnostics,
     sessions: Option<&'a HashSet<String>>,
+}
+
+impl DatabaseLoadContext<'_> {
+    fn admits_session(&self, session_id: &str) -> bool {
+        self.sessions
+            .is_none_or(|sessions| sessions.contains(session_id))
+    }
 }
 
 fn load_entries_from_database(
@@ -310,7 +313,9 @@ fn load_entries_from_database(
             .flatten()
         {
             for entry in load_session_aggregate_entries(&connection, schema, context) {
-                collector.push_aggregate(entry);
+                if context.admits_session(&entry.session_id) {
+                    collector.push_aggregate(entry);
+                }
             }
         }
     }
@@ -415,8 +420,17 @@ fn bound_count(window: DateWindow) -> usize {
     usize::from(window.start.is_some()) + usize::from(window.end.is_some())
 }
 
+const MAX_BOUND_VARIABLES: usize = 32_766;
+
+fn pushed_down_sessions(
+    sessions: Option<&HashSet<String>>,
+    first_bind: usize,
+) -> Option<&HashSet<String>> {
+    sessions.filter(|sessions| first_bind + sessions.len() - 1 <= MAX_BOUND_VARIABLES)
+}
+
 fn session_condition(sessions: Option<&HashSet<String>>, first_bind: usize) -> Option<String> {
-    let sessions = sessions?;
+    let sessions = pushed_down_sessions(sessions, first_bind)?;
     if sessions.is_empty() {
         return Some("0".to_string());
     }
@@ -432,7 +446,11 @@ fn bind_sessions(
     sessions: Option<&HashSet<String>>,
     first_bind: usize,
 ) -> std::result::Result<(), UnitError> {
-    for (offset, id) in sessions.into_iter().flatten().enumerate() {
+    for (offset, id) in pushed_down_sessions(sessions, first_bind)
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
         statement
             .bind((first_bind + offset, id.as_str()))
             .map_err(sqlite_setup_failure)?;

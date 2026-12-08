@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap, HashSet},
     path::Path,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -9,7 +9,7 @@ use ccusage_core::{Diagnostics, cost::PriceTable};
 
 use super::{
     super::{
-        DatabaseLoadContext, DateWindow, EntryCollector, Table, TableSchema,
+        DatabaseLoadContext, DateWindow, EntryCollector, MAX_BOUND_VARIABLES, Table, TableSchema,
         tests::{
             CLAUDE_AGENT_PART_LINKS, create_claude_agent_parts_database, fill_session_messages,
         },
@@ -47,6 +47,14 @@ fn load(
     path: &Path,
     parallel: Option<&(dyn Fn() -> Result<sqlite::Connection, UnitError> + Sync)>,
 ) -> Loaded {
+    load_sessions(path, parallel, None)
+}
+
+fn load_sessions(
+    path: &Path,
+    parallel: Option<&(dyn Fn() -> Result<sqlite::Connection, UnitError> + Sync)>,
+    sessions: Option<&HashSet<String>>,
+) -> Loaded {
     let shared = SharedArgs {
         mode: CostMode::Display,
         debug: true,
@@ -61,7 +69,7 @@ fn load(
         shared: &shared,
         db_path: path,
         diagnostics: &diagnostics,
-        sessions: None,
+        sessions,
     };
     let connection = open_read_only(path).unwrap();
     let schema =
@@ -144,6 +152,27 @@ fn parallel_rows_match_the_ordered_scan() {
         ordered.2[0],
         "WARN  opencode: skipped 79 records in 1 input (invalid data)"
     );
+    assert_eq!(parallel, ordered);
+}
+
+#[test]
+fn both_scans_keep_only_matched_sessions_past_the_bound_variable_limit() {
+    let fixture = database("WAL", "");
+    let path = fixture.path("opencode.db");
+    let sessions = (0..MAX_BOUND_VARIABLES)
+        .map(|index| format!("unused-{index}"))
+        .chain(["s1".to_string(), "s3".to_string()])
+        .collect::<HashSet<_>>();
+
+    let ordered = load_sessions(&path, None, Some(&sessions));
+    let parallel = load_sessions(&path, Some(&|| open_read_only(&path)), Some(&sessions));
+
+    let loaded_sessions = ordered
+        .1
+        .iter()
+        .map(|(_, session, ..)| session.as_str())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(loaded_sessions, BTreeSet::from(["s1", "s3"]));
     assert_eq!(parallel, ordered);
 }
 

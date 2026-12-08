@@ -59,7 +59,7 @@ pub(super) fn load_message_rows(
              data,
          },
          statement| {
-            if !window.admits_payload(data.as_bytes()) {
+            if !context.admits_session(&session_id) || !window.admits_payload(data.as_bytes()) {
                 return;
             }
             let Some(value) = jsonl::decode_record::<OpenCodeMessage>(

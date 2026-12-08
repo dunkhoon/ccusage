@@ -170,7 +170,7 @@ fn load_rows_in_order(
         COLUMN_READ_FAILED,
         SessionMessageMeta::read,
         |row, meta, statement| {
-            if meta.is_fork_copy(fork_copies) {
+            if meta.is_fork_copy(fork_copies) || !context.admits_session(&meta.session_id) {
                 return;
             }
             let outcome = match statement.read::<String, _>(3) {
@@ -221,7 +221,10 @@ fn load_rows_in_parallel(
             Ok(sqlite::State::Row) => {
                 rows = rows.saturating_add(1);
                 match PendingRow::read(&statement, rows) {
-                    Ok(Some(pending)) if !pending.meta.is_fork_copy(fork_copies) => {
+                    Ok(Some(pending))
+                        if !pending.meta.is_fork_copy(fork_copies)
+                            && context.admits_session(&pending.meta.session_id) =>
+                    {
                         round.push(pending);
                     }
                     Ok(_) => {}
