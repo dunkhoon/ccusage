@@ -1,13 +1,22 @@
+use std::sync::Arc;
+
 use ccusage_core::Diagnostics;
 
 use ccusage_adapter_common::{
     rows::{RowUsage, SessionMetadata, SourceRow},
     source::{LoadRequest, LoadedRows, UsageSource},
+    workspace::WorkspaceRoot,
 };
-use ccusage_core::{ModelBreakdown, PricingMap, Result, cli::CostMode, progress::UsageLoadAgent};
+use ccusage_core::{
+    LoadedEntry, ModelBreakdown, PricingMap, Result, TokenUsageRaw,
+    cli::{CostMode, SharedArgs},
+    progress::UsageLoadAgent,
+};
 
 use crate::{
     CodexGroup,
+    aggregate::CodexRequest,
+    paths::CodexUsageSource,
     report::{
         calculate_codex_model_cost, calculate_group_cost, codex_model_estimated,
         codex_model_missing_pricing, non_cached_input_tokens, recorded_tier_breakdowns,
@@ -33,6 +42,120 @@ impl UsageSource for Codex {
         request
             .progress
             .run(UsageLoadAgent("Codex"), request.shared.json, load)
+    }
+
+    fn workspace_entries(
+        &self,
+        request: &LoadRequest<'_>,
+        root: &WorkspaceRoot,
+    ) -> Option<Result<Vec<LoadedEntry>>> {
+        Some(load_workspace_entries(request, root))
+    }
+}
+
+fn load_workspace_entries(
+    request: &LoadRequest<'_>,
+    root: &WorkspaceRoot,
+) -> Result<Vec<LoadedEntry>> {
+    let shared = request.shared;
+    let diagnostics = Diagnostics::new("codex");
+    let entries = request
+        .progress
+        .run(UsageLoadAgent("Codex"), shared.json, || {
+            let report_pricing = request.pricing_or_load();
+            workspace_entries_from_sources(
+                &crate::paths::codex_usage_sources()?,
+                shared,
+                root,
+                report_pricing.get(),
+                resolve_codex_speed(request.options.codex_speed),
+                &diagnostics,
+            )
+        })?;
+    diagnostics.emit(shared.debug);
+    Ok(entries)
+}
+
+pub(crate) fn workspace_entries_from_sources(
+    sources: &[CodexUsageSource],
+    shared: &SharedArgs,
+    root: &WorkspaceRoot,
+    pricing: Option<&PricingMap>,
+    speed: crate::CodexSpeedPolicy,
+    diagnostics: &Diagnostics,
+) -> Result<Vec<LoadedEntry>> {
+    let project = Arc::<str>::from("codex");
+    let requests =
+        crate::aggregate::load_workspace_requests(sources, shared, root, pricing, diagnostics)?;
+    let pricing = pricing.filter(|_| shared.mode != CostMode::Display);
+    let mut entries = requests
+        .into_iter()
+        .map(|request| workspace_entry(request, &project, pricing, speed))
+        .collect::<Vec<_>>();
+    entries.sort_by(|left, right| {
+        left.timestamp
+            .cmp(&right.timestamp)
+            .then_with(|| left.session_id.cmp(&right.session_id))
+            .then_with(|| left.model.cmp(&right.model))
+            .then_with(|| left.usage.input_tokens.cmp(&right.usage.input_tokens))
+            .then_with(|| left.usage.output_tokens.cmp(&right.usage.output_tokens))
+            .then_with(|| {
+                left.usage
+                    .cache_creation_input_tokens
+                    .cmp(&right.usage.cache_creation_input_tokens)
+            })
+            .then_with(|| {
+                left.usage
+                    .cache_read_input_tokens
+                    .cmp(&right.usage.cache_read_input_tokens)
+            })
+            .then_with(|| left.extra_total_tokens.cmp(&right.extra_total_tokens))
+            .then_with(|| left.cost.total_cmp(&right.cost))
+    });
+    Ok(entries)
+}
+
+fn workspace_entry(
+    request: CodexRequest,
+    project: &Arc<str>,
+    pricing: Option<&PricingMap>,
+    speed: crate::CodexSpeedPolicy,
+) -> LoadedEntry {
+    let counts = request.usage.usage;
+    let missing_pricing = codex_model_missing_pricing(&request.model, &request.usage, pricing);
+    LoadedEntry {
+        usage: TokenUsageRaw {
+            input_tokens: non_cached_input_tokens(
+                counts.input_tokens,
+                counts.cached_input_tokens,
+                counts.cache_creation_tokens,
+            ),
+            output_tokens: counts.output_tokens,
+            cache_creation_input_tokens: counts.cache_creation_tokens,
+            cache_read_input_tokens: counts.cached_input_tokens,
+            speed: None,
+            cache_creation: None,
+        },
+        message_id: None,
+        version: None,
+        recorded_cost: None,
+        timestamp: request.timestamp,
+        date: request.date,
+        project: Arc::clone(project),
+        session_id: request.session,
+        project_path: request.cwd,
+        cost: calculate_codex_model_cost(&request.model, &request.usage, pricing, speed),
+        extra_total_tokens: request
+            .usage
+            .total_tokens
+            .saturating_sub(counts.input_tokens.saturating_add(counts.output_tokens)),
+        credits: None,
+        message_count: None,
+        missing_pricing_model: missing_pricing.then(|| request.model.clone()),
+        estimated_pricing: codex_model_estimated(&request.model, pricing),
+        model: Some(request.model),
+        usage_limit_reset_time: None,
+        stored_cost: None,
     }
 }
 

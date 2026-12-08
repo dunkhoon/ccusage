@@ -55,6 +55,12 @@ pub(super) struct CodexModel {
     time_dependent: bool,
 }
 
+impl CodexModel {
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum CodexPeriod {
     Date(IsoDate),
@@ -82,16 +88,32 @@ pub(super) fn codex_period_for(
     start_of_week: WeekDay,
     window: &ccusage_core::ReportWindow,
 ) -> Option<CodexPeriod> {
-    let date = ccusage_core::date_at(timestamp, window.timezone());
-    if !window.contains_day(date) {
-        return None;
-    }
+    let date = codex_date_in(timestamp, window)?;
     Some(match kind {
         AgentReportKind::Daily => CodexPeriod::Date(date),
         AgentReportKind::Weekly => CodexPeriod::Date(date.week_start(start_of_week)),
         AgentReportKind::Monthly => CodexPeriod::Date(date.month_start()),
         AgentReportKind::Session => CodexPeriod::Session(session),
     })
+}
+
+pub(super) fn codex_date_in(
+    timestamp: crate::TimestampMs,
+    window: &ccusage_core::ReportWindow,
+) -> Option<IsoDate> {
+    let date = ccusage_core::date_at(timestamp, window.timezone());
+    window.contains_day(date).then_some(date)
+}
+
+pub(super) fn codex_request_usage(
+    event: crate::CodexRawUsage,
+    model: &CodexModel,
+    timestamp: crate::TimestampMs,
+    attribution: &CodexAttribution,
+) -> crate::CodexModelUsage {
+    let mut usage = crate::CodexModelUsage::default();
+    accumulate_codex_usage_into_model_usage(&mut usage, event, model, timestamp, attribution);
+    usage
 }
 
 pub(super) fn accumulate_codex_usage_into_group(

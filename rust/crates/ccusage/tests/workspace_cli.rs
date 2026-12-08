@@ -99,6 +99,7 @@ fn command(fixture: &Fixture) -> Command {
     let mut command = support::hermetic_command(fixture.root());
     command
         .env("CLAUDE_CONFIG_DIR", fixture.root())
+        .env("CODEX_HOME", fixture.path("codex"))
         .env("COLUMNS", "200");
     command
 }
@@ -874,4 +875,307 @@ fn workspace_report_does_not_note_an_empty_opencode_database() {
         !stderr.contains("OpenCode data without a session folder"),
         "{stderr}"
     );
+}
+
+fn codex_meta(timestamp: &str, id: &str, parent: Option<&str>, cwd: &str) -> String {
+    let mut payload = serde_json::json!({ "id": id, "cwd": cwd });
+    if let Some(parent) = parent {
+        payload["forked_from_id"] = parent.into();
+    }
+    serde_json::json!({ "timestamp": timestamp, "type": "session_meta", "payload": payload })
+        .to_string()
+}
+
+fn codex_request(timestamp: &str, last: [u64; 3], total: [u64; 3]) -> String {
+    let usage = |[input, cached, output]: [u64; 3]| {
+        serde_json::json!({
+            "input_tokens": input,
+            "cached_input_tokens": cached,
+            "output_tokens": output,
+            "total_tokens": input + output,
+        })
+    };
+    serde_json::json!({
+        "timestamp": timestamp,
+        "type": "event_msg",
+        "payload": {
+            "type": "token_count",
+            "info": {
+                "model": "gpt-5",
+                "last_token_usage": usage(last),
+                "total_token_usage": usage(total),
+            },
+        },
+    })
+    .to_string()
+}
+
+#[test]
+fn codex_workspace_total_matches_session_rows() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    fixture.create_dir_all("projects");
+    let rollout = |name: &str, lines: &[String]| {
+        fixture.write_file(
+            format!("codex/sessions/2026/09/15/rollout-2026-09-15T{name}.jsonl"),
+            lines.join("\n"),
+        );
+        format!("2026/09/15/rollout-2026-09-15T{name}")
+    };
+    let subfolder = rollout(
+        "09-00-00-subfolder",
+        &[
+            codex_meta(
+                "2026-09-15T09:00:00Z",
+                "subfolder",
+                None,
+                &folders.subfolder,
+            ),
+            codex_request(
+                "2026-09-15T09:01:00Z",
+                [200_000, 40_000, 2_000],
+                [200_000, 40_000, 2_000],
+            ),
+            codex_request(
+                "2026-09-15T09:02:00Z",
+                [120_000, 0, 1_200],
+                [320_000, 40_000, 3_200],
+            ),
+            codex_request(
+                "2026-09-15T15:30:00Z",
+                [30_000, 0, 300],
+                [350_000, 40_000, 3_500],
+            ),
+        ],
+    );
+    let sibling = rollout(
+        "09-30-00-sibling",
+        &[
+            codex_meta("2026-09-15T09:30:00Z", "sibling", None, &folders.sibling),
+            codex_request(
+                "2026-09-15T09:31:00Z",
+                [250_000, 0, 2_500],
+                [250_000, 0, 2_500],
+            ),
+        ],
+    );
+    let parent_meta = codex_meta("2026-09-15T10:00:00Z", "parent", None, &folders.outside);
+    let parent_first =
+        |timestamp| codex_request(timestamp, [100_000, 0, 1_000], [100_000, 0, 1_000]);
+    let parent = rollout(
+        "10-00-00-parent",
+        &[
+            parent_meta.clone(),
+            parent_first("2026-09-15T10:01:00Z"),
+            codex_request(
+                "2026-09-15T10:30:00Z",
+                [50_000, 0, 500],
+                [150_000, 0, 1_500],
+            ),
+        ],
+    );
+    let fork = rollout(
+        "10-15-00-fork",
+        &[
+            codex_meta(
+                "2026-09-15T10:15:00Z",
+                "fork",
+                Some("parent"),
+                &folders.root,
+            ),
+            parent_meta,
+            parent_first("2026-09-15T10:15:00Z"),
+            codex_request(
+                "2026-09-15T10:30:00Z",
+                [64_000, 0, 640],
+                [164_000, 0, 1_640],
+            ),
+        ],
+    );
+
+    let codex = |args: &[&[&str]]| {
+        let output = command(&fixture)
+            .env("CODEX_HOME", fixture.path("codex"))
+            .args(args.concat())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let calculate = ["--mode", "calculate", "--offline"];
+    let session_rows = |window: &[&str]| {
+        let rows = codex(&[&["codex", "session", "--json"], &calculate, window]);
+        let rows: serde_json::Value = serde_json::from_str(&rows).unwrap();
+        rows["sessions"].as_array().unwrap().clone()
+    };
+    let rows = session_rows(&["--timezone", "UTC"]);
+    let mut sessions = rows
+        .iter()
+        .map(|row| row["sessionId"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    sessions.sort_unstable();
+    assert_eq!(
+        sessions,
+        [&subfolder, &sibling, &parent, &fork].map(String::as_str)
+    );
+    let fork_row = rows.iter().find(|row| row["sessionId"] == fork.as_str());
+    assert_eq!(fork_row.unwrap()["totalTokens"], 64_640, "{rows:?}");
+    let workspace = ["session", "--workspace", folders.root.as_str(), "--report"];
+
+    let workspace_matches_rows = |window: &[&str], requests| {
+        let rows = session_rows(window);
+        let under_root = rows
+            .iter()
+            .filter(|row| {
+                row["sessionId"] == subfolder.as_str() || row["sessionId"] == fork.as_str()
+            })
+            .collect::<Vec<_>>();
+        let tokens = under_root
+            .iter()
+            .map(|row| row["totalTokens"].as_u64().unwrap())
+            .sum::<u64>();
+        let cost = under_root
+            .iter()
+            .map(|row| row["costUSD"].as_f64().unwrap())
+            .sum::<f64>();
+        assert!(cost >= 0.01, "{rows:?}");
+
+        let report = codex(&[&workspace, &calculate, window]);
+
+        assert_eq!(
+            workspace_total(&report),
+            Total {
+                tokens,
+                cost: format!("${cost:.2}"),
+                requests,
+            },
+            "{window:?}: {report}"
+        );
+        assert!(
+            report
+                .lines()
+                .any(|line| line.contains("Codex") && line.contains("gpt-5")),
+            "{report}"
+        );
+        tokens
+    };
+    let codex_tokens = workspace_matches_rows(&["--timezone", "UTC"], 4);
+    workspace_matches_rows(&["--timezone", "Asia/Seoul", "--since", "20260916"], 1);
+    workspace_matches_rows(&["--timezone", "Asia/Seoul", "--until", "20260915"], 3);
+
+    let claude = Request::new(
+        "session-a",
+        "a",
+        OPUS,
+        2.0,
+        [100, 10],
+        Some(&folders.subfolder),
+    );
+    write_session(&fixture, "projects/project-a/session-a.jsonl", &[claude]);
+    let display = ["--mode", "display", "--offline", "--timezone", "UTC"];
+    let path = fixture.path("w.html");
+
+    let report = codex(&[&workspace, &display]);
+    codex(&[&workspace, &display, &["--html", path.to_str().unwrap()]]);
+
+    assert_eq!(
+        workspace_total(&report),
+        Total {
+            tokens: codex_tokens + 110,
+            cost: "$2.00".into(),
+            requests: 5,
+        },
+        "{report}"
+    );
+    assert!(
+        report
+            .lines()
+            .any(|line| line.contains("Codex") && line.contains("gpt-5") && line.contains("$0.00")),
+        "{report}"
+    );
+    let html = std::fs::read_to_string(&path).unwrap();
+    for needle in ["<td>Claude</td>", "<td>Codex</td>", "gpt-5", OPUS] {
+        assert!(html.contains(needle), "{needle} is missing from {html}");
+    }
+}
+
+#[test]
+fn workspace_report_snapshot_with_claude_and_codex_rows() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    write_session(
+        &fixture,
+        "projects/project-claude/session-claude.jsonl",
+        &[Request::new(
+            "session-claude",
+            "claude-1",
+            OPUS,
+            2.0,
+            [100, 10],
+            Some(&folders.root),
+        )],
+    );
+    let rollout = |name: &str, lines: &[String]| {
+        fixture.write_file(
+            format!("codex/sessions/2026/09/15/rollout-2026-09-15T{name}.jsonl"),
+            lines.join("\n"),
+        );
+    };
+    rollout(
+        "09-00-00-root",
+        &[
+            codex_meta("2026-09-15T09:00:00Z", "root", None, &folders.subfolder),
+            codex_request(
+                "2026-09-15T09:01:00Z",
+                [200_000, 40_000, 2_000],
+                [200_000, 40_000, 2_000],
+            ),
+        ],
+    );
+    let parent_meta = codex_meta("2026-09-15T10:00:00Z", "parent", None, &folders.outside);
+    let parent_first =
+        |timestamp| codex_request(timestamp, [100_000, 0, 1_000], [100_000, 0, 1_000]);
+    rollout(
+        "10-00-00-parent",
+        &[
+            parent_meta.clone(),
+            parent_first("2026-09-15T10:01:00Z"),
+            codex_request(
+                "2026-09-15T10:30:00Z",
+                [50_000, 0, 500],
+                [150_000, 0, 1_500],
+            ),
+        ],
+    );
+    rollout(
+        "10-15-00-fork",
+        &[
+            codex_meta(
+                "2026-09-15T10:15:00Z",
+                "fork",
+                Some("parent"),
+                &folders.root,
+            ),
+            parent_meta,
+            parent_first("2026-09-15T10:15:00Z"),
+            codex_request(
+                "2026-09-15T10:30:00Z",
+                [64_000, 0, 640],
+                [164_000, 0, 1_640],
+            ),
+        ],
+    );
+
+    let report = workspace_report(&fixture, &folders.root, &[]);
+
+    assert_eq!(
+        workspace_total(&report),
+        Total {
+            tokens: 110 + 202_000 + 64_640,
+            cost: "$2.00".into(),
+            requests: 3,
+        },
+        "{report}"
+    );
+    insta::assert_snapshot!(report_without_temporary_root(&report));
 }

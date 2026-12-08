@@ -19,7 +19,10 @@ use crate::{
 
 use super::{
     CodexSessionMetadata,
-    accumulate::{CodexModels, CodexPeriod, accumulate_codex_usage_into_group, codex_period_for},
+    accumulate::{
+        CodexModel, CodexModels, CodexPeriod, accumulate_codex_usage_into_group, codex_date_in,
+        codex_period_for, codex_request_usage,
+    },
     intern::{StringId, StringInterner},
 };
 
@@ -531,12 +534,15 @@ impl<'a> CodexDedupe<'a> {
         Ok(id)
     }
 
-    pub(super) fn fold(
+    fn settle(
         self,
-        shared: &SharedArgs,
-        kind: AgentReportKind,
-        start_of_week: WeekDay,
-    ) -> Result<BTreeMap<String, CodexGroup>> {
+        mut visit: impl FnMut(
+            CodexUsageKey,
+            CodexAttribution,
+            &CodexModel,
+            &StringInterner<CompactString>,
+        ),
+    ) -> Result<StringInterner<CompactString>> {
         let models = self
             .models
             .into_inner()
@@ -549,40 +555,82 @@ impl<'a> CodexDedupe<'a> {
             .lineage
             .into_inner()
             .map_err(|_| crate::cli_error("codex lineage poisoned"))?;
-        let window = ccusage_core::ReportWindow::from_shared(shared);
-        let mut groups = FxHashMap::<CodexPeriod, CodexGroup>::default();
         for shard in self.shards {
             let records = shard
                 .into_inner()
                 .map_err(|_| crate::cli_error("codex dedupe poisoned"))?;
-            for (key, attribution) in records.into_usage(&lineage) {
+            for (key, credited) in records.into_usage(&lineage) {
                 let model = models
                     .resolved
                     .values
                     .get(key.model.index())
                     .ok_or_else(|| crate::cli_error("missing interned Codex model"))?;
-                let Some(period) = codex_period_for(
-                    key.timestamp,
-                    attribution.session,
-                    kind,
-                    start_of_week,
-                    &window,
-                ) else {
-                    continue;
-                };
-                accumulate_codex_usage_into_group(
-                    groups.entry(period).or_default(),
-                    key.usage,
-                    model,
-                    key.timestamp,
-                    &attribution,
-                );
+                visit(key, credited, model, &sessions);
             }
         }
+        Ok(sessions)
+    }
+
+    pub(super) fn fold(
+        self,
+        shared: &SharedArgs,
+        kind: AgentReportKind,
+        start_of_week: WeekDay,
+    ) -> Result<BTreeMap<String, CodexGroup>> {
+        let window = ccusage_core::ReportWindow::from_shared(shared);
+        let mut groups = FxHashMap::<CodexPeriod, CodexGroup>::default();
+        let sessions = self.settle(|key, credited, model, _| {
+            let Some(period) = codex_period_for(
+                key.timestamp,
+                credited.session,
+                kind,
+                start_of_week,
+                &window,
+            ) else {
+                return;
+            };
+            accumulate_codex_usage_into_group(
+                groups.entry(period).or_default(),
+                key.usage,
+                model,
+                key.timestamp,
+                &credited,
+            );
+        })?;
         let mut labeled = BTreeMap::new();
         for (period, group) in groups {
             labeled.insert(period.label(kind, &sessions), group);
         }
         Ok(labeled)
+    }
+
+    pub(super) fn requests(
+        self,
+        shared: &SharedArgs,
+        rollouts: &FxHashMap<usize, Arc<str>>,
+    ) -> Result<Vec<super::CodexRequest>> {
+        let window = ccusage_core::ReportWindow::from_shared(shared);
+        let mut labels = FxHashMap::<StringId, Arc<str>>::default();
+        let mut requests = Vec::new();
+        self.settle(|key, credited, model, sessions| {
+            let Some(cwd) = rollouts.get(&(credited.file_index as usize)) else {
+                return;
+            };
+            let Some(date) = codex_date_in(key.timestamp, &window) else {
+                return;
+            };
+            let session = labels
+                .entry(credited.session)
+                .or_insert_with(|| Arc::from(sessions.values[credited.session.index()].as_str()));
+            requests.push(super::CodexRequest {
+                timestamp: key.timestamp,
+                date,
+                session: Arc::clone(session),
+                cwd: Arc::clone(cwd),
+                model: model.name().to_string(),
+                usage: codex_request_usage(key.usage, model, key.timestamp, &credited),
+            });
+        })?;
+        Ok(requests)
     }
 }

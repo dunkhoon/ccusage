@@ -1,14 +1,18 @@
-use ccusage_adapter_common::{DiscoverFiles, DiscoveredFile, read_discovered_files};
+use ccusage_adapter_common::{
+    DiscoverFiles, DiscoveredFile, read_discovered_files, workspace::WorkspaceRoot,
+};
 use ccusage_core::{Diagnostics, PricingMap};
 use std::{
     collections::BTreeMap,
     ffi::OsStr,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use crate::{
-    CodexGroup, CodexTokenUsageEvent, Result,
-    cli::{AgentReportKind, SharedArgs, WeekDay},
+    CodexGroup, CodexModelUsage, CodexTokenUsageEvent, Result, TimestampMs,
+    cli::{AgentReportKind, IsoDate, SharedArgs, WeekDay},
+    fast::FxHashMap,
 };
 
 use super::{
@@ -68,6 +72,43 @@ pub(super) fn load_groups_from_sources_with_diagnostics(
         diagnostics,
         &mut discover,
     )
+}
+
+pub(super) struct CodexRequest {
+    pub(super) timestamp: TimestampMs,
+    pub(super) date: IsoDate,
+    pub(super) session: Arc<str>,
+    pub(super) cwd: Arc<str>,
+    pub(super) model: String,
+    pub(super) usage: CodexModelUsage,
+}
+
+pub(super) fn load_workspace_requests(
+    sources: &[paths::CodexUsageSource],
+    shared: &SharedArgs,
+    root: &WorkspaceRoot,
+    pricing: Option<&PricingMap>,
+    diagnostics: &Diagnostics,
+) -> Result<Vec<CodexRequest>> {
+    let source_refs = sources.iter().collect::<Vec<_>>();
+    let mut discover = |emit: &mut dyn FnMut(usize, PathBuf)| {
+        paths::visit_deduped_codex_usage_files(sources, diagnostics, emit);
+    };
+    let seen = CodexDedupe::new(usize::MAX, pricing);
+    let mut rollouts = FxHashMap::<usize, Arc<str>>::default();
+    record_discovered(
+        &seen,
+        &source_refs,
+        shared,
+        diagnostics,
+        &mut discover,
+        |index, metadata| {
+            if let Some(cwd) = metadata.cwd().filter(|cwd| root.contains(cwd)) {
+                rollouts.insert(index, Arc::from(cwd));
+            }
+        },
+    )?;
+    seen.requests(shared, &rollouts)
 }
 
 pub(super) fn select_session_files(
@@ -218,15 +259,33 @@ fn aggregate_discovered(
     discover: &mut DiscoverFiles<'_>,
 ) -> Result<(BTreeMap<String, CodexGroup>, bool)> {
     let seen = CodexDedupe::new(usize::MAX, pricing);
+    let detected = record_discovered(&seen, sources, shared, diagnostics, discover, |_, _| {})?;
+    seen.fold(shared, kind, start_of_week)
+        .map(|groups| (groups, detected))
+}
+
+fn record_discovered(
+    seen: &CodexDedupe<'_>,
+    sources: &[&paths::CodexUsageSource],
+    shared: &SharedArgs,
+    diagnostics: &Diagnostics,
+    discover: &mut DiscoverFiles<'_>,
+    mut on_rollout: impl FnMut(usize, &CodexSessionMetadata),
+) -> Result<bool> {
     let eligibility = paths::CodexFileEligibility::from_shared(shared);
     let mut loaded = read_discovered_files(shared.single_thread, discover, |file| {
         let source = sources[file.group];
         eligibility
             .is_none_or(|filter| filter.contains_file(source.dir(), &file.path))
-            .then(|| fold_rollout(&seen, None, source, &file.path, file.index, diagnostics))
+            .then(|| fold_rollout(seen, None, source, &file.path, file.index, diagnostics))
             .transpose()
     });
     let detected = !loaded.is_empty();
+    for (file, result) in &loaded {
+        if let Ok(Some(Some(metadata))) = result {
+            on_rollout(file.index, metadata);
+        }
+    }
     let has_forks = loaded.iter().any(|(_, result)| {
         result
             .as_ref()
@@ -288,7 +347,7 @@ fn aggregate_discovered(
             ccusage_adapter_common::Split::BySize(|file| &file.path),
             |file| {
                 fold_rollout(
-                    &seen,
+                    seen,
                     Some(&replay),
                     sources[file.group],
                     &file.path,
@@ -320,8 +379,7 @@ fn aggregate_discovered(
             ))?;
         }
     }
-    seen.fold(shared, kind, start_of_week)
-        .map(|groups| (groups, detected))
+    Ok(detected)
 }
 
 fn aggregate_files_with_dedupe(run: &CodexAggregateRun<'_>, seen: &CodexDedupe<'_>) -> Result<()> {
