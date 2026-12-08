@@ -392,6 +392,80 @@ fn session_report_no_cost_hides_the_request_table() {
     assert!(report_request_times(&report).is_empty(), "{report}");
 }
 
+fn append_to_session_a(fixture: &Fixture, lines: &[&str]) {
+    let path = fixture
+        .root()
+        .join("projects/project-a/session-a/chat.jsonl");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    for line in lines {
+        text.push('\n');
+        text.push_str(line);
+    }
+    std::fs::write(path, text).unwrap();
+}
+
+const AI_TITLE: &str = r#"{"type":"ai-title","aiTitle":"Generated name","sessionId":"session-a"}"#;
+const CUSTOM_TITLE: &str =
+    r#"{"type":"custom-title","customTitle":"Refactor <b>login</b>","sessionId":"session-a"}"#;
+
+#[test]
+fn session_report_shows_the_name_the_user_chose() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+    append_to_session_a(&fixture, &[CUSTOM_TITLE, AI_TITLE]);
+
+    for entry_point in [&["session"][..], &["claude", "session"][..]] {
+        let report = session_report(&fixture, entry_point, &[]);
+
+        assert!(
+            report.contains("Session name: Refactor <b>login</b>"),
+            "{report}"
+        );
+        assert!(!report.contains("Generated name"), "{report}");
+    }
+}
+
+#[test]
+fn session_report_falls_back_to_the_generated_name() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+    append_to_session_a(&fixture, &[AI_TITLE]);
+
+    let report = session_report(&fixture, &["claude", "session"], &[]);
+
+    assert!(report.contains("Session name: Generated name"), "{report}");
+}
+
+#[test]
+fn session_report_without_a_name_prints_no_name_line() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+    fixture.write_file(
+        "projects/project-b/session-b/chat.jsonl",
+        r#"{"type":"custom-title","customTitle":"Other session","sessionId":"session-b"}"#,
+    );
+
+    let report = session_report(&fixture, &["claude", "session"], &[]);
+
+    assert!(!report.contains("Session name"), "{report}");
+    assert!(!report.contains("Other session"), "{report}");
+}
+
+#[test]
+fn session_report_html_shows_the_escaped_name() {
+    let fixture = Fixture::new();
+    write_seven_request_session(&fixture);
+    append_to_session_a(&fixture, &[CUSTOM_TITLE]);
+
+    let html = html_report(&fixture, &[]);
+
+    assert!(
+        html.contains(r#"<p class="name">Refactor &lt;b&gt;login&lt;/b&gt;</p>"#),
+        "{html}"
+    );
+    assert!(!html.contains("<b>login"), "{html}");
+}
+
 #[test]
 fn session_report_cache_read_ratio_matches_formula() {
     let fixture = Fixture::new();

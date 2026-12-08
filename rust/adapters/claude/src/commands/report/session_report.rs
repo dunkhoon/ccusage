@@ -85,6 +85,7 @@ pub(super) struct SessionTotals {
 
 pub(super) struct SessionReport {
     pub(super) session_id: String,
+    pub(super) title: Option<String>,
     pub(super) totals: SessionTotals,
     pub(super) models: Vec<ModelRow>,
     pub(super) top_requests: Vec<RequestRow>,
@@ -93,6 +94,7 @@ pub(super) struct SessionReport {
 impl SessionReport {
     pub(super) fn build(
         session_id: &str,
+        title: Option<String>,
         summary: &UsageSummary,
         entries: &[&LoadedEntry],
         include_requests: bool,
@@ -143,6 +145,7 @@ impl SessionReport {
 
         Self {
             session_id: session_id.to_string(),
+            title,
             totals: SessionTotals {
                 tokens: TokenBreakdown::of_summary(summary),
                 cost: summary.total_cost,
@@ -234,6 +237,9 @@ pub(super) fn print_session_report(
         ),
         shared,
     )?;
+    if let Some(title) = &report.title {
+        ccusage_core::outln!("Session name: {}\n", sanitize_terminal_text(title))?;
+    }
     let compact = shared.compact || terminal_width() < COMPACT_WIDTH_THRESHOLD;
     print_model_table(report, shared, compact)?;
     ccusage_core::outln!(
