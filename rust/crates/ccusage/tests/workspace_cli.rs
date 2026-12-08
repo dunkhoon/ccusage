@@ -646,6 +646,87 @@ fn opencode_workspace_total_matches_session_rows() {
     assert!(report.contains("OpenCode"), "{report}");
 }
 
+fn write_claude_and_opencode_reasoning_turns(fixture: &Fixture, folders: &Folders) {
+    write_session(
+        fixture,
+        "projects/project-a/claude-session.jsonl",
+        &[Request::new(
+            "claude-session",
+            "claude-turn",
+            OPUS,
+            2.5,
+            [100, 20],
+            Some(&folders.root),
+        )],
+    );
+    let db = opencode_database(fixture, &[("opencode-session", &folders.subfolder)]);
+    insert_opencode_session_message(
+        &db,
+        "reasoning",
+        "opencode-session",
+        "2026-09-15T10:05:00Z",
+        &format!(
+            r#"{{"model":{{"id":"AquaLLM","providerID":"aquallm"}},"time":{{"created":{}}},"tokens":{{"input":300,"output":40,"reasoning":25,"cache":{{"read":1200,"write":60}}}},"cost":0.5}}"#,
+            instant("2026-09-15T10:05:00Z").millis()
+        ),
+    );
+}
+
+#[test]
+fn workspace_report_total_tokens_include_opencode_reasoning_tokens() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    write_claude_and_opencode_reasoning_turns(&fixture, &folders);
+
+    let report = workspace_report_from(opencode_command(&fixture), &folders.root, &[]);
+
+    let opencode_row = report
+        .lines()
+        .map(|line| line.split('\u{2502}').map(str::trim).collect::<Vec<_>>())
+        .find(|cells| cells.get(1) == Some(&"OpenCode"))
+        .unwrap_or_else(|| panic!("no OpenCode row in {report}"));
+    assert_eq!(
+        opencode_row[2..8],
+        ["AquaLLM", "300", "40", "60", "1,200", "1,625"],
+        "{report}"
+    );
+    assert_eq!(
+        workspace_total(&report),
+        Total {
+            tokens: 120 + 1625,
+            cost: "$3.00".to_string(),
+            requests: 2,
+        },
+        "{report}"
+    );
+    insta::assert_snapshot!(report_without_temporary_root(&report));
+}
+
+#[test]
+fn workspace_report_html_total_tokens_include_opencode_reasoning_tokens() {
+    let fixture = Fixture::new();
+    let folders = Folders::new(&fixture);
+    write_claude_and_opencode_reasoning_turns(&fixture, &folders);
+    let path = fixture.path("w.html");
+
+    let output = workspace_output_from(
+        opencode_command(&fixture),
+        &folders.root,
+        &["--html", path.to_str().unwrap()],
+    );
+
+    assert!(output.status.success(), "{output:?}");
+    let html = std::fs::read_to_string(&path).unwrap();
+    for needle in [
+        "<th>Cache read</th><th>Total tokens</th><th>Cache read %</th>",
+        "<td>OpenCode</td>",
+        "<td>300</td><td>40</td><td>60</td><td>1,200</td><td>1,625</td>",
+        "<td>100</td><td>20</td><td>0</td><td>0</td><td>120</td>",
+    ] {
+        assert!(html.contains(needle), "{needle} is missing from {html}");
+    }
+}
+
 #[test]
 fn workspace_report_counts_a_claude_agent_turn_once() {
     let fixture = Fixture::new();
