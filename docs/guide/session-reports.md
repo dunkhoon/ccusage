@@ -81,15 +81,15 @@ ccusage session --id session-abc123-def456 --report
 │                                            │
 ╰────────────────────────────────────────────╯
 
-┌──────────────────────────┬───────────┬───────────┬───────────────┬─────────────┬───────────────┬─────────────┬───────────────────┐
-│ Model                    │     Input │    Output │  Cache Create │  Cache Read │  Cache Read % │  Cost (USD) │        Cost Share │
-├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
-│ claude-opus-4-20250514   │       140 │        25 │           500 │       2,200 │         77.5% │       $6.75 │  ████████░░ 79.9% │
-├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
-│ claude-sonnet-4-20250514 │        75 │        14 │           100 │         650 │         78.8% │       $1.70 │  ██░░░░░░░░ 20.1% │
-├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
-│ Total                    │       215 │        39 │           600 │       2,850 │         77.8% │       $8.45 │            100.0% │
-└──────────────────────────┴───────────┴───────────┴───────────────┴─────────────┴───────────────┴─────────────┴───────────────────┘
+┌──────────────────────────┬───────────┬───────────┬───────────────┬─────────────┬───────────────┬───────────────┬─────────────┬───────────────────┐
+│ Model                    │     Input │    Output │  Cache Create │  Cache Read │  Total Tokens │  Cache Read % │  Cost (USD) │        Cost Share │
+├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼───────────────┼─────────────┼───────────────────┤
+│ claude-opus-4-20250514   │       140 │        25 │           500 │       2,200 │         2,865 │         77.5% │       $6.75 │  ████████░░ 79.9% │
+├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼───────────────┼─────────────┼───────────────────┤
+│ claude-sonnet-4-20250514 │        75 │        14 │           100 │         650 │           839 │         78.8% │       $1.70 │  ██░░░░░░░░ 20.1% │
+├──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼───────────────┼─────────────┼───────────────────┤
+│ Total                    │       215 │        39 │           600 │       2,850 │         3,704 │         77.8% │       $8.45 │            100.0% │
+└──────────────────────────┴───────────┴───────────┴───────────────┴─────────────┴───────────────┴───────────────┴─────────────┴───────────────────┘
 
 Cache read ratio: 77.8% overall (read / (input + create + read))
 Session total: 3,704 tokens, $8.45, 7 requests
@@ -118,7 +118,7 @@ The report has three parts:
 
 When the session has a name, the report prints it as `Session name:` above the tables, and the HTML report shows it under the title. The name is the one you set with `/rename` in Claude Code, or else the one Claude Code generated, and a later name replaces an earlier one. A session without a name prints no such line.
 
-`--no-cost` hides the cost and share columns and the table of most expensive requests, because that ranking is by cost. Terminals narrower than 120 columns, and `--compact`, get a layout with short model names and a single token column. `--breakdown` is accepted and has no further effect, because the report already lists every model. `--report` needs `--id`, or `--workspace` on `ccusage session`, and cannot be combined with `--json` or `--jq`; use the JSON output for scripting. An unknown ID prints `No session found with ID` and exits with code 0, as it does without `--report`.
+`--no-cost` hides the cost and share columns and the table of most expensive requests, because that ranking is by cost. Terminals narrower than 140 columns, and `--compact`, get a layout with short model names and a single token column. `--breakdown` is accepted and has no further effect, because the report already lists every model. `--report` needs `--id`, or `--workspace` on `ccusage session`, and cannot be combined with `--json` or `--jq`; use the JSON output for scripting. An unknown ID prints `No session found with ID` and exits with code 0, as it does without `--report`.
 
 ### HTML Report
 
@@ -153,15 +153,15 @@ ccusage session --workspace . --html workspace-report.html
 │                                            │
 ╰────────────────────────────────────────────╯
 
-┌──────────┬──────────────────────────┬───────────┬───────────┬───────────────┬─────────────┬───────────────┬─────────────┬───────────────────┐
-│ Agent    │ Model                    │     Input │    Output │  Cache Create │  Cache Read │  Cache Read % │  Cost (USD) │        Cost Share │
-├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
-│ Claude   │ claude-opus-4-20250514   │       110 │        21 │           300 │       2,100 │         83.7% │       $5.25 │  ████████░░ 76.6% │
-├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
-│ Claude   │ claude-sonnet-4-20250514 │        70 │        13 │           100 │         600 │         77.9% │       $1.60 │  ██░░░░░░░░ 23.4% │
-├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┼───────────────────┤
-│ Total    │                          │       180 │        34 │           400 │       2,700 │         82.3% │       $6.85 │            100.0% │
-└──────────┴──────────────────────────┴───────────┴───────────┴───────────────┴─────────────┴───────────────┴─────────────┴───────────────────┘
+┌──────────┬──────────────────────────┬───────────┬───────────┬───────────────┬─────────────┬───────────────┬───────────────┬─────────────┬───────────────────┐
+│ Agent    │ Model                    │     Input │    Output │  Cache Create │  Cache Read │  Total Tokens │  Cache Read % │  Cost (USD) │        Cost Share │
+├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼───────────────┼─────────────┼───────────────────┤
+│ Claude   │ claude-opus-4-20250514   │       110 │        21 │           300 │       2,100 │         2,531 │         83.7% │       $5.25 │  ████████░░ 76.6% │
+├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼───────────────┼─────────────┼───────────────────┤
+│ Claude   │ claude-sonnet-4-20250514 │        70 │        13 │           100 │         600 │           783 │         77.9% │       $1.60 │  ██░░░░░░░░ 23.4% │
+├──────────┼──────────────────────────┼───────────┼───────────┼───────────────┼─────────────┼───────────────┼───────────────┼─────────────┼───────────────────┤
+│ Total    │                          │       180 │        34 │           400 │       2,700 │         3,314 │         82.3% │       $6.85 │            100.0% │
+└──────────┴──────────────────────────┴───────────┴───────────┴───────────────┴─────────────┴───────────────┴───────────────┴─────────────┴───────────────────┘
 
 Cache read ratio: 82.3% overall (read / (input + create + read))
 Workspace total: 3,314 tokens, $6.85, 5 requests

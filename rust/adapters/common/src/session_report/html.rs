@@ -12,7 +12,7 @@ const STYLE: &str = "\
 @media(prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1b212b;--text:#e6eaf0;--muted:#97a2b5;--line:#2b3340;--track:#2b3340}}\
 *{box-sizing:border-box}\
 body{margin:0;padding:32px 16px;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}\
-main{max-width:1040px;margin:0 auto}\
+main{max-width:1200px;margin:0 auto}\
 h1{margin:0;font-size:24px}\
 h2{margin:0 0 12px;font-size:16px}\
 .name{margin:4px 0 0;font-size:16px;font-weight:600;word-break:break-word}\
@@ -66,11 +66,12 @@ fn card(label: &str, value: &str) -> String {
 
 fn model_cells(tokens: &TokenBreakdown) -> String {
     format!(
-        "<td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td>",
+        "<td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td>",
         format_number(tokens.input),
         format_number(tokens.output),
         format_number(tokens.cache_creation),
         format_number(tokens.cache_read),
+        format_number(tokens.total),
         format_ratio(tokens.cache_read_ratio()),
     )
 }
@@ -141,7 +142,7 @@ fn models_section(report: &SessionReport, with_cost: bool) -> String {
         "<table><thead><tr><th>Model</th>"
     });
     html.push_str(
-        "<th>Input</th><th>Output</th><th>Cache create</th><th>Cache read</th><th>Cache read %</th>",
+        "<th>Input</th><th>Output</th><th>Cache create</th><th>Cache read</th><th>Total tokens</th><th>Cache read %</th>",
     );
     if with_cost {
         html.push_str("<th>Cost (USD)</th><th>Cost share</th>");
@@ -373,6 +374,25 @@ mod tests {
 
         assert!(html.contains("<td>62.5%</td>"));
         assert!(html.contains("Overall: 50.0%."));
+    }
+
+    #[test]
+    fn total_tokens_include_tokens_outside_the_four_columns() {
+        let mut reasoning = report("claude-opus-4");
+        reasoning.models[1].tokens.total = 75;
+        reasoning.totals.tokens.total = 245;
+
+        let html = render_session_report_html(&reasoning, true);
+
+        assert!(html.contains("<th>Cache read</th><th>Total tokens</th><th>Cache read %</th>"));
+        assert!(
+            html.contains("<td>40</td><td>10</td><td>0</td><td>0</td><td>75</td><td>0.0%</td>")
+        );
+        assert!(
+            html.contains(
+                "<td>100</td><td>20</td><td>0</td><td>100</td><td>245</td><td>50.0%</td>"
+            )
+        );
     }
 
     #[test]
