@@ -7,6 +7,8 @@ use ccusage_core::{
 };
 use jiff::tz::TimeZone;
 
+pub mod html;
+
 const TOP_REQUEST_LIMIT: usize = 5;
 const SHARE_BAR_WIDTH: u32 = 10;
 const COMPACT_WIDTH_THRESHOLD: usize = 120;
@@ -83,7 +85,7 @@ pub(super) struct SessionTotals {
     pub(super) requests: usize,
 }
 
-pub(super) struct SessionReport {
+pub struct SessionReport {
     pub(super) session_id: String,
     pub(super) title: Option<String>,
     pub(super) totals: SessionTotals,
@@ -92,7 +94,7 @@ pub(super) struct SessionReport {
 }
 
 impl SessionReport {
-    pub(super) fn build(
+    pub fn build(
         session_id: &str,
         title: Option<String>,
         summary: &UsageSummary,
@@ -225,7 +227,7 @@ fn share_bar(shared: &SharedArgs, permille: u32) -> String {
     )
 }
 
-pub(super) fn print_session_report(
+pub fn print_session_report(
     report: &SessionReport,
     summary: &UsageSummary,
     shared: &SharedArgs,

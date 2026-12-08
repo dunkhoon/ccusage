@@ -1,5 +1,8 @@
 use std::sync::Arc;
 
+use ccusage_adapter_common::session_report::{
+    SessionReport, html::write_session_report_html, print_session_report,
+};
 use ccusage_core::{
     DEFAULT_RECENT_DAYS, MILLIS_PER_DAY, ReportWindow, Result, SessionAccumulator, TimestampMs,
     UsageSummary,
@@ -23,13 +26,9 @@ use crate::{
 };
 
 mod json;
-mod session_report;
-mod session_report_html;
 mod session_title;
 
 use json::{group_project_output, session_summary_json, summary_json};
-use session_report::{SessionReport, print_session_report};
-use session_report_html::write_session_report_html;
 use session_title::read_session_title;
 
 pub fn run_report(report: ClaudeReport, project: Option<&str>) -> Result<()> {

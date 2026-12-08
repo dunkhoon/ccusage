@@ -2,9 +2,7 @@ use std::{fmt::Write as _, path::Path};
 
 use ccusage_core::{Result, cli_error, format_currency, format_number};
 
-use super::session_report::{
-    ModelRow, RequestRow, SessionReport, TokenBreakdown, format_permille, format_ratio,
-};
+use super::{ModelRow, RequestRow, SessionReport, TokenBreakdown, format_permille, format_ratio};
 
 const PALETTE_SIZE: usize = 6;
 
@@ -212,7 +210,7 @@ pub(super) fn render_session_report_html(report: &SessionReport, with_cost: bool
     )
 }
 
-pub(super) fn write_session_report_html(
+pub fn write_session_report_html(
     report: &SessionReport,
     with_cost: bool,
     path: &Path,
@@ -227,7 +225,7 @@ pub(super) fn write_session_report_html(
 
 #[cfg(test)]
 mod tests {
-    use super::super::session_report::SessionTotals;
+    use super::super::SessionTotals;
     use super::*;
 
     fn tokens(input: u64, output: u64, cache_creation: u64, cache_read: u64) -> TokenBreakdown {

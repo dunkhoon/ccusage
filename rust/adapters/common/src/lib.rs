@@ -20,6 +20,7 @@ pub(crate) mod pipeline;
 pub mod report;
 pub mod roots;
 pub mod rows;
+pub mod session_report;
 pub mod source;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
