@@ -1,13 +1,14 @@
 use std::{
     fmt,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use ccusage_core::{Result, cli_error};
 
-/// A folder that a workspace report sums usage under. Folders compare lexically, with `/` and `\`
-/// equal, trailing separators ignored, and ASCII letter case ignored on Windows. The file system is
-/// never read, so symlinks are not followed.
+/// A folder that a workspace report sums usage under. The root is made absolute and its `.` and `..`
+/// parts resolve as text. Folders compare lexically, with `/` and `\` equal, trailing separators
+/// ignored, and ASCII letter case ignored on Windows. The file system is never read, so symlinks are
+/// not followed.
 #[derive(Clone, Debug)]
 pub struct WorkspaceRoot {
     path: PathBuf,
@@ -16,12 +17,22 @@ pub struct WorkspaceRoot {
 
 impl WorkspaceRoot {
     pub fn parse(path: &Path) -> Result<Self> {
-        let path = std::path::absolute(path).map_err(|error| {
+        let absolute = std::path::absolute(path).map_err(|error| {
             cli_error(format!(
                 "Failed to resolve the --workspace folder {}: {error}",
                 path.display()
             ))
         })?;
+        let mut path = PathBuf::new();
+        for component in absolute.components() {
+            match component {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    path.pop();
+                }
+                component => path.push(component),
+            }
+        }
         let key = folder_key(&path.to_string_lossy()).collect();
         Ok(Self { path, key })
     }
@@ -125,6 +136,23 @@ mod tests {
 
         assert!(root.contains(SEPARATORS));
         assert!(root.contains(&format!("{SEPARATORS}home/x")));
+    }
+
+    #[test]
+    fn dot_and_dot_dot_in_the_root_resolve_as_text() {
+        for (spelling, resolved) in [
+            ("/TT/../TR", "/TR"),
+            ("/TR/./Client/..", "/TR"),
+            ("/TR/../../..", "/.."),
+        ] {
+            assert_eq!(
+                root(spelling).to_string(),
+                root(resolved).to_string(),
+                "{spelling}"
+            );
+        }
+        assert!(root("/TT/../TR").contains(&folder("/TR/Client")));
+        assert!(!root("/TT/../TR").contains(&folder("/TT")));
     }
 
     #[test]
