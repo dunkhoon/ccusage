@@ -28,6 +28,9 @@ impl WorkspaceRoot {
 
     /// Returns whether `folder` is the root or lies below it.
     pub fn contains(&self, folder: &str) -> bool {
+        if folder.is_empty() {
+            return false;
+        }
         let mut folder = folder_key(folder);
         self.key.iter().all(|&byte| folder.next() == Some(byte))
             && matches!(folder.next(), None | Some(b'/'))
@@ -59,6 +62,11 @@ mod tests {
     const BASE: &str = r"D:\Work";
     #[cfg(not(windows))]
     const BASE: &str = "/work";
+
+    #[cfg(windows)]
+    const SEPARATORS: &str = r"\\";
+    #[cfg(not(windows))]
+    const SEPARATORS: &str = "/";
 
     fn root(below_base: &str) -> WorkspaceRoot {
         WorkspaceRoot::parse(Path::new(&folder(below_base))).unwrap()
@@ -99,6 +107,24 @@ mod tests {
         assert!(root("/TR/").contains(&folder("/TR")));
         assert!(root("/TR").contains(&folder("/TR\\")));
         assert!(root("/TR\\").contains(&folder("/TR/Trunk/")));
+    }
+
+    #[test]
+    fn an_empty_folder_is_never_inside() {
+        let tr = folder("/TR");
+        for root in [SEPARATORS, tr.as_str()] {
+            let root = WorkspaceRoot::parse(Path::new(root)).unwrap();
+
+            assert!(!root.contains(""), "{root}");
+        }
+    }
+
+    #[test]
+    fn a_root_of_separators_contains_the_folders_below_it() {
+        let root = WorkspaceRoot::parse(Path::new(SEPARATORS)).unwrap();
+
+        assert!(root.contains(SEPARATORS));
+        assert!(root.contains(&format!("{SEPARATORS}home/x")));
     }
 
     #[test]
