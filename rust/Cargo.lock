@@ -264,6 +264,7 @@ dependencies = [
  "ccusage-core",
  "ccusage-test-support",
  "ccusage-zstd",
+ "jiff",
  "serde",
  "serde_json",
  "simdutf8",
