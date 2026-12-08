@@ -338,6 +338,17 @@
 			"description": "Also write the session report to a self-contained HTML file, replacing an existing file"
 		}
 	],
+	"session_report_options": [
+		{
+			"flags": "--report",
+			"description": "Print a per-model analysis of the session with --id, or of the folder with --workspace (cost share, cache-read ratio, top requests)",
+			"default": "false"
+		},
+		{
+			"flags": "--html <path>",
+			"description": "Also write the report to a self-contained HTML file, replacing an existing file"
+		}
+	],
 	"session_options": [
 		{
 			"flags": "-i, --id <id>",

@@ -69,6 +69,20 @@ fn workspace_option_is_listed_for_root_session_only() {
 }
 
 #[test]
+fn report_help_names_workspace_only_where_the_command_takes_it() {
+    let report_line = |args: &[&str]| {
+        help_text_for_args(&args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>())
+            .lines()
+            .find(|line| line.trim_start().starts_with("--report"))
+            .unwrap()
+            .to_owned()
+    };
+
+    assert!(report_line(&["session"]).contains("--workspace"));
+    assert!(!report_line(&["claude", "session"]).contains("--workspace"));
+}
+
+#[test]
 fn contextual_agent_help_lists_agent_subcommands() {
     let help = help_text_for_args(&["claude".to_string()]);
 
