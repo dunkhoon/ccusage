@@ -1,7 +1,14 @@
-use ccusage_adapter_common::{SqliteStage, any_file_matching, units::UnitError};
+use ccusage_adapter_common::{
+    SqliteStage, any_file_matching, source::UsageLoadContext, units::UnitError,
+    workspace::WorkspaceRoot,
+};
 use ccusage_core::cost::PriceTable;
 use ccusage_core::{Diagnostics, Skip, SkipKind};
-use std::{collections::HashSet, path::Path, sync::Arc};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use ccusage_adapter_common::source::ProgressOwner;
 use jiff::tz::TimeZone as JiffTimeZone;
@@ -121,17 +128,120 @@ impl EntryCollector {
 }
 
 pub(crate) fn has_source(opencode_dir: &Path) -> bool {
-    if db_path(opencode_dir, &Diagnostics::new("opencode")).is_some() {
+    let diagnostics = Diagnostics::new("opencode");
+    if db_path(opencode_dir, &diagnostics).is_some() {
         return true;
     }
+    has_legacy_messages(opencode_dir, &diagnostics)
+}
+
+fn has_legacy_messages(opencode_dir: &Path, diagnostics: &Diagnostics) -> bool {
     any_file_matching(
         &opencode_dir.join("storage").join("message"),
         &|path| {
             path.extension()
                 .is_some_and(|extension| extension == "json")
         },
-        &Diagnostics::new("opencode"),
+        diagnostics,
     )
+}
+
+pub(super) struct WorkspaceEntries {
+    pub(super) entries: Vec<LoadedEntry>,
+    pub(super) unmatched: bool,
+}
+
+pub(super) fn load_workspace_entries(
+    directories: &[PathBuf],
+    shared: &SharedArgs,
+    root: &WorkspaceRoot,
+    diagnostics: &Diagnostics,
+) -> WorkspaceEntries {
+    let load_context = UsageLoadContext::new(shared);
+    let tz = load_context.window().timezone();
+    let window = DateWindow::from_shared(shared, tz);
+    let mut collector = EntryCollector::default();
+    let mut matched_ids = HashSet::new();
+    let mut unmatched = false;
+    for directory in directories {
+        let Some(db_path) = db_path(directory, diagnostics) else {
+            unmatched |= has_legacy_messages(directory, diagnostics);
+            continue;
+        };
+        let connection = match ccusage_adapter_common::sqlite::open_read_only(&db_path) {
+            Ok(connection) => connection,
+            Err(error) => {
+                error.record(&db_path, diagnostics);
+                unmatched = true;
+                continue;
+            }
+        };
+        let Some(schema) = TableSchema::probe(&connection, Table::Session, &db_path, diagnostics)
+        else {
+            unmatched = true;
+            continue;
+        };
+        if !schema.has_all(&["id", "directory"]) {
+            unmatched = true;
+            continue;
+        }
+        let mut statement = match connection.prepare("SELECT id, directory FROM session") {
+            Ok(statement) => statement,
+            Err(error) => {
+                sqlite_setup_failure(error).record(&db_path, diagnostics);
+                continue;
+            }
+        };
+        let mut ids = HashSet::new();
+        loop {
+            match statement.next() {
+                Ok(sqlite::State::Row) => {
+                    let Ok(id) = statement.read::<String, _>(0) else {
+                        continue;
+                    };
+                    let Ok(directory) = statement.read::<String, _>(1) else {
+                        continue;
+                    };
+                    if root.contains(&directory) {
+                        ids.insert(id);
+                    }
+                }
+                Ok(sqlite::State::Done) => break,
+                Err(error) => {
+                    sqlite_rows_failure(error).record(&db_path, diagnostics);
+                    break;
+                }
+            }
+        }
+        if ids.is_empty() {
+            continue;
+        }
+        matched_ids.extend(ids.iter().cloned());
+        load_entries_from_database(
+            &DatabaseLoadContext {
+                sessions: Some(&ids),
+                db_path: &db_path,
+                tz,
+                mode: shared.mode,
+                pricing: load_context.table(),
+                shared,
+                window,
+                diagnostics,
+            },
+            true,
+            &mut collector,
+        );
+    }
+    // NOTE(2026-12-08): OpenCode's claude-agent provider records Claude turns that also exist in the Claude logs, and the Claude rows of the workspace report already come from the Claude adapter. Keeping only unlinked turns here leaves each linked turn to Claude instead of counting it twice.
+    let entries = collector
+        .finish()
+        .into_iter()
+        .filter(|(entry, native_session)| {
+            native_session.is_none() && matched_ids.contains(entry.session_id.as_ref())
+        })
+        .map(|(entry, _)| entry)
+        .collect();
+    WorkspaceEntries { entries, unmatched }
 }
 
 struct DatabaseLoadContext<'a> {
@@ -142,6 +252,7 @@ struct DatabaseLoadContext<'a> {
     shared: &'a SharedArgs,
     db_path: &'a Path,
     diagnostics: &'a Diagnostics,
+    sessions: Option<&'a HashSet<String>>,
 }
 
 fn load_entries_from_database(
@@ -295,6 +406,35 @@ fn bind_window(
     for (index, bound) in [window.start, window.end].into_iter().flatten().enumerate() {
         statement
             .bind((index + 1, bound))
+            .map_err(sqlite_setup_failure)?;
+    }
+    Ok(())
+}
+
+fn bound_count(window: DateWindow) -> usize {
+    usize::from(window.start.is_some()) + usize::from(window.end.is_some())
+}
+
+fn session_condition(sessions: Option<&HashSet<String>>, first_bind: usize) -> Option<String> {
+    let sessions = sessions?;
+    if sessions.is_empty() {
+        return Some("0".to_string());
+    }
+    let placeholders = (0..sessions.len())
+        .map(|offset| format!("?{}", first_bind + offset))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!("session_id IN ({placeholders})"))
+}
+
+fn bind_sessions(
+    statement: &mut sqlite::Statement<'_>,
+    sessions: Option<&HashSet<String>>,
+    first_bind: usize,
+) -> std::result::Result<(), UnitError> {
+    for (offset, id) in sessions.into_iter().flatten().enumerate() {
+        statement
+            .bind((first_bind + offset, id.as_str()))
             .map_err(sqlite_setup_failure)?;
     }
     Ok(())

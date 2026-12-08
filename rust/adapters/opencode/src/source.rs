@@ -2,9 +2,10 @@ use ccusage_adapter_common::{
     claims::{ClaudeClaimsRx, ClaudeCounted, NativeSessions, native_sessions},
     rows::summary_rows,
     source::{LoadRequest, LoadedRows, ProgressOwner, UsageSource},
+    workspace::WorkspaceRoot,
 };
 use ccusage_core::Diagnostics;
-use ccusage_core::{Result, progress::UsageLoadAgent};
+use ccusage_core::{LoadedEntry, Result, progress::UsageLoadAgent};
 
 use crate::{
     has_data, loader::load_entries_with_native_sessions_with_diagnostics, summarize_entries,
@@ -48,6 +49,40 @@ impl UsageSource for OpenCode {
                 load_rows(request, |_| Ok(ClaudeCounted::nothing()))
             })
     }
+
+    fn workspace_entries(
+        &self,
+        request: &LoadRequest<'_>,
+        root: &WorkspaceRoot,
+    ) -> Option<Result<Vec<LoadedEntry>>> {
+        Some(load_workspace_entries(request, root))
+    }
+}
+
+fn load_workspace_entries(
+    request: &LoadRequest<'_>,
+    root: &WorkspaceRoot,
+) -> Result<Vec<LoadedEntry>> {
+    let shared = request.shared;
+    let diagnostics = Diagnostics::new("opencode");
+    let directories = crate::paths::paths()?;
+    let loaded = request
+        .progress
+        .run(UsageLoadAgent("OpenCode"), shared.json, || {
+            Ok::<_, ccusage_core::CliError>(crate::loader::load_workspace_entries(
+                &directories,
+                shared,
+                root,
+                &diagnostics,
+            ))
+        })?;
+    diagnostics.emit(shared.debug);
+    if loaded.unmatched {
+        ccusage_core::errln!(
+            "OpenCode data without a session folder cannot be matched to a workspace root; skipping it."
+        );
+    }
+    Ok(loaded.entries)
 }
 
 fn load_rows(

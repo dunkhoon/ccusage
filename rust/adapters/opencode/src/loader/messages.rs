@@ -1,8 +1,10 @@
 use ccusage_adapter_common::{jsonl, units::UnitError};
+use std::collections::HashSet;
 
 use super::{
-    COLUMN_READ_FAILED, DatabaseLoadContext, DateWindow, EntryCollector, TableSchema, bind_window,
-    pushdown_condition, record_missing_timestamp, row_diagnostics, scan_rows, sqlite_setup_failure,
+    COLUMN_READ_FAILED, DatabaseLoadContext, DateWindow, EntryCollector, TableSchema,
+    bind_sessions, bind_window, bound_count, pushdown_condition, record_missing_timestamp,
+    row_diagnostics, scan_rows, session_condition, sqlite_setup_failure,
 };
 use crate::{
     debug_log,
@@ -21,20 +23,21 @@ pub(super) fn load_message_rows(
     context: &DatabaseLoadContext<'_>,
     collector: &mut EntryCollector,
 ) {
-    let statement = match prepare_message_query(connection, schema.pushdown(context)) {
-        Ok(statement) => statement,
-        Err(error) => {
-            error.record(context.db_path, context.diagnostics);
-            debug_log(
-                context.shared,
-                format!(
-                    "Failed to read OpenCode database: {}",
-                    context.db_path.display()
-                ),
-            );
-            return;
-        }
-    };
+    let statement =
+        match prepare_message_query(connection, schema.pushdown(context), context.sessions) {
+            Ok(statement) => statement,
+            Err(error) => {
+                error.record(context.db_path, context.diagnostics);
+                debug_log(
+                    context.shared,
+                    format!(
+                        "Failed to read OpenCode database: {}",
+                        context.db_path.display()
+                    ),
+                );
+                return;
+            }
+        };
     let window = context.window;
     let diagnostics = context.diagnostics.for_table(schema.table.name());
     scan_rows(
@@ -90,18 +93,26 @@ pub(super) fn load_message_rows(
 }
 
 // NOTE(2026-07-27, #1492): OpenCode indexes message IDs with (session_id, time_created, id). Select IDs from the covering index before fetching payload blobs.
-fn prepare_message_query(
-    connection: &sqlite::Connection,
+fn prepare_message_query<'a>(
+    connection: &'a sqlite::Connection,
     window: DateWindow,
-) -> std::result::Result<sqlite::Statement<'_>, UnitError> {
+    sessions: Option<&HashSet<String>>,
+) -> std::result::Result<sqlite::Statement<'a>, UnitError> {
     let select = "SELECT id, session_id, data FROM message";
-    let sql = match pushdown_condition(window) {
-        Some(condition) => {
-            format!("{select} WHERE id IN (SELECT id FROM message WHERE {condition})")
-        }
-        None => select.to_string(),
+    let window_filter = pushdown_condition(window)
+        .map(|condition| format!("id IN (SELECT id FROM message WHERE {condition})"));
+    let session_filter = session_condition(sessions, bound_count(window) + 1);
+    let filters = [window_filter, session_filter]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    let sql = if filters.is_empty() {
+        select.to_string()
+    } else {
+        format!("{select} WHERE {}", filters.join(" AND "))
     };
     let mut statement = connection.prepare(sql).map_err(sqlite_setup_failure)?;
     bind_window(&mut statement, window)?;
+    bind_sessions(&mut statement, sessions, bound_count(window) + 1)?;
     Ok(statement)
 }

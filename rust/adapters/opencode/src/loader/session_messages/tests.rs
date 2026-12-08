@@ -61,6 +61,7 @@ fn load(
         shared: &shared,
         db_path: path,
         diagnostics: &diagnostics,
+        sessions: None,
     };
     let connection = open_read_only(path).unwrap();
     let schema =

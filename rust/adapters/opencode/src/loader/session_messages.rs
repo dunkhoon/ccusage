@@ -6,15 +6,16 @@ use ccusage_adapter_common::{
 };
 use ccusage_core::{Diagnostics, Skip, SkipKind};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::Path,
     sync::{Mutex, PoisonError},
 };
 
 use super::{
     COLUMN_READ_FAILED, DatabaseLoadContext, DateWindow, EntryCollector, TableSchema,
-    UnreadableRow, bind_window, parts::PartLinks, pushdown_condition, record_missing_timestamp,
-    record_rows_failure, row_diagnostics, scan_rows, sqlite_rows_failure, sqlite_setup_failure,
+    UnreadableRow, bind_sessions, bind_window, bound_count, parts::PartLinks, pushdown_condition,
+    record_missing_timestamp, record_rows_failure, row_diagnostics, scan_rows, session_condition,
+    sqlite_rows_failure, sqlite_setup_failure,
 };
 use crate::{
     LoadedEntry, debug_log,
@@ -151,13 +152,14 @@ fn load_rows_in_order(
     context: &DatabaseLoadContext<'_>,
     collector: &mut EntryCollector,
 ) -> Option<(u32, u32)> {
-    let statement = match prepare_session_message_query(connection, schema, window, "data") {
-        Ok(statement) => statement,
-        Err(error) => {
-            error.record(context.db_path, context.diagnostics);
-            return None;
-        }
-    };
+    let statement =
+        match prepare_session_message_query(connection, schema, window, "data", context.sessions) {
+            Ok(statement) => statement,
+            Err(error) => {
+                error.record(context.db_path, context.diagnostics);
+                return None;
+            }
+        };
     let mut entries = 0;
     let mut part_links = PartLinks::new(connection);
     let diagnostics = context.diagnostics.for_table(schema.table.name());
@@ -204,7 +206,8 @@ fn load_rows_in_parallel(
         return None;
     }
     let (scan, lanes) = pin_snapshots(context.db_path, workers, open)?;
-    let mut statement = prepare_session_message_query(&scan, schema, window, "rowid").ok()?;
+    let mut statement =
+        prepare_session_message_query(&scan, schema, window, "rowid", context.sessions).ok()?;
     let mut part_links = PartLinks::new(&scan);
     let diagnostics = context.diagnostics.for_table(schema.table.name());
     let round_rows = lanes.len() * PENDING_BATCH_ROWS;
@@ -465,18 +468,27 @@ fn prepare_session_message_query<'a>(
     schema: &TableSchema,
     window: DateWindow,
     payload: &str,
+    sessions: Option<&HashSet<String>>,
 ) -> std::result::Result<sqlite::Statement<'a>, UnitError> {
     let select = format!(
         "SELECT id, session_id, type, {payload}, {}, {} FROM session_message NOT INDEXED",
         schema.column_or("time_created", "NULL"),
         schema.column_or("seq", "NULL"),
     );
-    let sql = match pushdown_condition(window) {
-        Some(condition) => format!("{select} WHERE {condition}"),
-        None => select,
+    let window_filter = pushdown_condition(window);
+    let session_filter = session_condition(sessions, bound_count(window) + 1);
+    let filters = [window_filter, session_filter]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    let sql = if filters.is_empty() {
+        select
+    } else {
+        format!("{select} WHERE {}", filters.join(" AND "))
     };
     let mut statement = connection.prepare(sql).map_err(sqlite_setup_failure)?;
     bind_window(&mut statement, window)?;
+    bind_sessions(&mut statement, sessions, bound_count(window) + 1)?;
     Ok(statement)
 }
 
