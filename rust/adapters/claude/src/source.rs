@@ -4,8 +4,9 @@ use ccusage_adapter_common::{
     claims::{ClaudeClaimsTx, ClaudeCounted, NativeSessions},
     rows::{summarize_entry_sessions, summary_rows},
     source::{LoadKind, LoadRequest, LoadedRows, UsageSource},
+    workspace::WorkspaceRoot,
 };
-use ccusage_core::{Diagnostics, ReportWindow, Result, cli::SharedArgs};
+use ccusage_core::{Diagnostics, LoadedEntry, ReportWindow, Result, cli::SharedArgs};
 
 use crate::{
     MainThreadSessions, UsageLoadContext,
@@ -247,6 +248,41 @@ impl UsageSource for Claude {
         self.load(request, false, None, || false)
             .map(|(rows, _)| rows)
     }
+
+    fn workspace_entries(
+        &self,
+        request: &LoadRequest<'_>,
+        root: &WorkspaceRoot,
+    ) -> Option<Result<Vec<LoadedEntry>>> {
+        Some(load_workspace_entries(request, root))
+    }
+}
+
+fn load_workspace_entries(
+    request: &LoadRequest<'_>,
+    root: &WorkspaceRoot,
+) -> Result<Vec<LoadedEntry>> {
+    let shared = request.shared;
+    let diagnostics = Diagnostics::new("claude");
+    let deduped = request.progress.run(
+        ccusage_core::progress::UsageLoadAgent("Claude"),
+        shared.json,
+        || {
+            crate::load_windowed_entries(
+                shared,
+                request.options.claude_project,
+                &diagnostics,
+                shared.mode,
+            )
+        },
+    )?;
+    diagnostics.emit(shared.debug);
+    Ok(deduped
+        .entries
+        .into_iter()
+        .filter(|entry| entry.cwd.as_deref().is_some_and(|cwd| root.contains(cwd)))
+        .map(|entry| entry.entry)
+        .collect())
 }
 
 #[cfg(test)]

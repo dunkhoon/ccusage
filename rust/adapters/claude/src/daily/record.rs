@@ -9,7 +9,7 @@ use crate::{
     cli::IsoDate,
     dedupe::{DedupEntry, DedupKey, Request},
     non_null,
-    usage_wire::{Text, deserialize_borrowed_usage_line},
+    usage_wire::{LenientText, Text, deserialize_borrowed_usage_line},
 };
 
 mod links;
@@ -100,6 +100,7 @@ pub(crate) struct ClaudeUsageRecord<'a> {
     pub(super) request_id: Option<String>,
     pub(super) is_sidechain: Option<bool>,
     pub(super) is_api_error_message: Option<bool>,
+    pub(super) cwd: Option<Cow<'a, str>>,
 }
 
 #[derive(Debug)]
@@ -127,6 +128,8 @@ struct RawUsageRecord<'a> {
     is_sidechain: Option<bool>,
     #[serde(default, deserialize_with = "crate::nullable")]
     is_api_error_message: Nullable<bool>,
+    #[serde(borrow, default)]
+    cwd: LenientText<'a>,
 }
 
 impl<'a> RawUsageRecord<'a> {
@@ -140,6 +143,7 @@ impl<'a> RawUsageRecord<'a> {
             request_id: non_null(self.request_id)?,
             is_sidechain: self.is_sidechain,
             is_api_error_message: non_null(self.is_api_error_message)?,
+            cwd: self.cwd.0,
         })
     }
 }
@@ -200,6 +204,8 @@ struct AgentProgressEntry<'a> {
     session_id: Nullable<Text<'a>>,
     #[serde(borrow)]
     data: AgentProgressData<'a>,
+    #[serde(borrow, default)]
+    cwd: LenientText<'a>,
 }
 
 impl<'a> AgentProgressEntry<'a> {
@@ -214,6 +220,7 @@ impl<'a> AgentProgressEntry<'a> {
             cost_usd: non_null(message.cost_usd)?,
             request_id: non_null(message.request_id)?,
             is_sidechain: message.is_sidechain,
+            cwd: self.cwd.0,
         })
     }
 }

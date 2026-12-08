@@ -12,7 +12,9 @@ use ccusage_adapter_common::{
 use ccusage_core::{
     Diagnostics, LoadedEntry, Result, TimestampMs, TokenUsageRaw, UsageSummary,
     cli::{CostMode, SharedArgs},
-    debug_log, progress,
+    debug_log,
+    fast::FxHashSet,
+    progress,
 };
 use jiff::tz::TimeZone as JiffTimeZone;
 use memchr::memmem;
@@ -75,6 +77,7 @@ pub(super) struct ClaudeEntry {
     pub(super) original_model: Option<String>,
     pub(super) request: dedupe::Request,
     pub(super) is_sidechain: bool,
+    pub(super) cwd: Option<Arc<str>>,
     pub(super) entry: LoadedEntry,
 }
 
@@ -393,6 +396,7 @@ pub(super) fn read_usage_file_with_diagnostics(
     let (session_id, project_path) = extract_session_parts(path, projects_root);
     let session_id: Arc<str> = Arc::from(session_id);
     let project_path: Arc<str> = Arc::from(project_path);
+    let mut folders = FxHashSet::<Arc<str>>::default();
     daily::read_usage_file(
         path,
         projects_root,
@@ -407,6 +411,10 @@ pub(super) fn read_usage_file_with_diagnostics(
                 original_model: parsed.raw_model,
                 request: parsed.key.request,
                 is_sidechain: parsed.is_sidechain,
+                cwd: parsed
+                    .cwd
+                    .as_deref()
+                    .map(|cwd| shared_folder(&mut folders, cwd)),
                 entry: LoadedEntry {
                     model,
                     usage_limit_reset_time: usage_limit_reset_time_from_line_bytes(
@@ -433,6 +441,15 @@ pub(super) fn read_usage_file_with_diagnostics(
             }
         },
     )
+}
+
+fn shared_folder(folders: &mut FxHashSet<Arc<str>>, folder: &str) -> Arc<str> {
+    if let Some(known) = folders.get(folder) {
+        return Arc::clone(known);
+    }
+    let folder = Arc::<str>::from(folder);
+    folders.insert(Arc::clone(&folder));
+    folder
 }
 
 pub(super) fn usage_limit_reset_time_from_line_bytes(
