@@ -4,12 +4,14 @@ use ccusage_core::{Result, cli_error, format_currency, format_number};
 
 use super::{ModelRow, RequestRow, SessionReport, TokenBreakdown, format_permille, format_ratio};
 
-const PALETTE_SIZE: usize = 6;
+const SERIES_CLASSES: [&str; 8] = ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7"];
+const PAST_SERIES_CLASS: &str = "cx";
 
 const STYLE: &str = "\
 :root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--text:#1d2530;--muted:#657084;--line:#e3e7ee;--track:#e9edf3;\
---c0:#4f7cff;--c1:#f08a3c;--c2:#2fb27c;--c3:#b25fd9;--c4:#e0b52c;--c5:#e5586e}\
-@media(prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1b212b;--text:#e6eaf0;--muted:#97a2b5;--line:#2b3340;--track:#2b3340}}\
+--c0:#257de0;--c1:#f47230;--c2:#00b894;--c3:#f2a600;--c4:#ee7fac;--c5:#008a17;--c6:#6a4ce2;--c7:#ec4647}\
+@media(prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1b212b;--text:#e6eaf0;--muted:#97a2b5;--line:#2b3340;--track:#2b3340;\
+--c0:#338ced;--c1:#e76624;--c2:#00a888;--c3:#d28e05;--c4:#e24d8b;--c5:#0aac23;--c6:#9887ef;--c7:#eb6263}}\
 *{box-sizing:border-box}\
 body{margin:0;padding:32px 16px;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}\
 main{max-width:1200px;margin:0 auto}\
@@ -36,7 +38,8 @@ tfoot td{font-weight:600;border-top:2px solid var(--line)}\
 .bar{width:88px;height:10px;border-radius:5px;background:var(--track);overflow:hidden}\
 .bar div{height:100%}\
 .note{margin:12px 0 0;color:var(--muted);font-size:13px}\
-.c0{background:var(--c0)}.c1{background:var(--c1)}.c2{background:var(--c2)}.c3{background:var(--c3)}.c4{background:var(--c4)}.c5{background:var(--c5)}";
+.c0{background:var(--c0)}.c1{background:var(--c1)}.c2{background:var(--c2)}.c3{background:var(--c3)}.c4{background:var(--c4)}.c5{background:var(--c5)}\
+.c6{background:var(--c6)}.c7{background:var(--c7)}.cx{background:var(--muted)}";
 
 fn escape_html(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
@@ -53,8 +56,11 @@ fn escape_html(text: &str) -> String {
     escaped
 }
 
-fn palette_class(index: usize) -> String {
-    format!("c{}", index % PALETTE_SIZE)
+fn palette_class(index: usize) -> &'static str {
+    SERIES_CLASSES
+        .get(index)
+        .copied()
+        .unwrap_or(PAST_SERIES_CLASS)
 }
 
 fn card(label: &str, value: &str) -> String {
@@ -366,6 +372,32 @@ mod tests {
         assert!(html.contains("style=\"width:25.0%\""));
         assert!(html.contains("<span>75.0%</span>"));
         assert!(html.contains("<td>100.0%</td>"));
+    }
+
+    #[test]
+    fn models_past_the_eighth_share_one_neutral_color() {
+        let mut many = report("claude-opus-4");
+        many.models = (0..9)
+            .map(|index| ModelRow {
+                agent: "Claude",
+                model: format!("model-{index}"),
+                tokens: tokens(1, 1, 0, 0),
+                cost: 1.0,
+                cost_share_permille: 111,
+            })
+            .collect();
+
+        let html = render_session_report_html(&many, true);
+
+        for (index, class) in ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "cx"]
+            .into_iter()
+            .enumerate()
+        {
+            let dot = format!("<span class=\"dot {class}\"></span>model-{index}");
+            assert!(html.contains(&dot), "{dot}");
+            let rule = format!(".{class}{{background:");
+            assert!(html.contains(&rule), "{rule}");
+        }
     }
 
     #[test]
